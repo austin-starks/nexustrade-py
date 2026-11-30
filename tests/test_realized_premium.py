@@ -48,7 +48,8 @@ class RealizedPremiumBuilderTests(unittest.TestCase):
     def test_pnl_mirrors_the_unrealized_filter_plus_lookback_days(self) -> None:
         realized = list(inspect.signature(nt.OptionRealizedPnL).parameters)
         unrealized = list(inspect.signature(nt.OptionUnrealizedPnL).parameters)
-        self.assertEqual(realized, [*unrealized, "lookback_days"])
+        self.assertEqual(unrealized[-2:], ["min_dte", "max_dte"])
+        self.assertEqual(realized, [*unrealized[:-2], "lookback_days"])
         self.assertEqual(
             nt.OptionRealizedPnL(*FILTER, lookback_days=30).to_dict(),
             {
@@ -57,6 +58,14 @@ class RealizedPremiumBuilderTests(unittest.TestCase):
                 "lookbackDays": 30,
             },
         )
+
+    def test_positional_expiration_bounds_precede_existing_defaulted_options(self) -> None:
+        for builder in (nt.OptionDaysHeld, nt.OptionDaysToExpiration):
+            with self.subTest(builder=builder):
+                d = builder(*FILTER, 1, 30, "max").to_dict()
+                self.assertEqual((d["minDte"], d["maxDte"], d["minOrMax"]), (1, 30, "max"))
+        leg = nt.OptionSpreadLegStrike(*FILTER, 1, 30, "long", "max").to_dict()
+        self.assertEqual((leg["minDte"], leg["maxDte"], leg["leg"], leg["minOrMax"]), (1, 30, "long", "max"))
 
     def test_pnl_rejects_an_unknown_filter_value_in_process(self) -> None:
         with self.assertRaises(ValueError):
