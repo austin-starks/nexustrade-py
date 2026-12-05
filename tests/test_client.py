@@ -1563,10 +1563,50 @@ class Wave2PythonClientHardeningTests(unittest.TestCase):
         for bad_segment in ("", ".", ".."):
             with self.assertRaises(ValueError):
                 client_module._encode_path_segment(bad_segment)
-        with self.assertRaises(ValueError):
-            transport.request("GET", "portfolios/../secret")
-        with self.assertRaises(ValueError):
-            transport.get_public_api("political-disclosures/./trades")
+        for bad_path in (
+            "portfolios/../secret",
+            "portfolios/%2e/admin",
+            "portfolios/%2e%2e/admin",
+            "portfolios/%2E%2E/admin",
+            "portfolios/.%2e/admin",
+            "portfolios/%2e./admin",
+        ):
+            with self.subTest(bad_path=bad_path):
+                with self.assertRaises(ValueError):
+                    transport.request("GET", bad_path)
+        for bad_public_path in (
+            "political-disclosures/./trades",
+            "political-disclosures/%2E%2E/secret",
+            "political-disclosures/%2e%2e/secret",
+        ):
+            with self.subTest(bad_public_path=bad_public_path):
+                with self.assertRaises(ValueError):
+                    transport.get_public_api(bad_public_path)
+
+        # Legitimate opaque IDs (including double-encoded literal "%2e%2e" -> "%252e%252e"
+        # and dotted IDs like "p.123") are allowed.
+        captured_urls: list[str] = []
+
+        def fake_send(req: urllib.request.Request) -> dict[str, object]:
+            captured_urls.append(req.full_url)
+            return {"ok": True}
+
+        with mock.patch.object(transport, "_send", side_effect=fake_send):
+            transport.request(
+                "GET",
+                f"portfolios/{client_module._encode_path_segment('%2e%2e')}",
+            )
+            transport.request(
+                "GET",
+                f"portfolios/{client_module._encode_path_segment('p.123')}",
+            )
+        self.assertEqual(
+            captured_urls,
+            [
+                "https://api.example/api/v1/nexustrade/portfolios/%252e%252e",
+                "https://api.example/api/v1/nexustrade/portfolios/p.123",
+            ],
+        )
 
         for bad_timeout in (True, False, float("nan"), float("inf"), float("-inf"), 0, -1):
             with self.subTest(bad_timeout=bad_timeout):
@@ -1592,10 +1632,12 @@ class Wave2PythonClientHardeningTests(unittest.TestCase):
                     timeout_seconds=bad_timeout,  # type: ignore[arg-type]
                 )
 
-    def test_large_append_and_replace_forward_point_kind_and_aggregate_period(self) -> None:
-        points = [
+    def test_large_append_and_replace_materialize_period_aggregate_availability_without_dead_ticket_fields(
+        self,
+    ) -> None:
+        quarter_points = [
             {
-                "timestamp": f"2024-04-{(index % 28) + 1:02d}T00:00:00Z",
+                "timestamp": "2024-04-01T00:00:00Z",
                 "value": index,
                 "ticker": f"TCK{index:05d}",
             }
@@ -1612,19 +1654,29 @@ class Wave2PythonClientHardeningTests(unittest.TestCase):
                 },
                 {"operation": {"id": "job-a", "status": "queued"}},
                 {"operation": {"id": "job-a", "status": "completed"}},
-                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(points)}},
+                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(quarter_points)}},
             ]
         )
         client_module.NexusTradeClient(transport=append_transport).append_custom_indicator_points(
             "ci-1",
-            points,
+            quarter_points,
             idempotency_key="append-pk",
             point_kind="period_aggregate",
-            aggregate_period="1d",
+            aggregate_period="1q",
         )
-        self.assertEqual(append_transport.calls[0]["body"]["pointKind"], "period_aggregate")
-        self.assertEqual(append_transport.calls[0]["body"]["aggregatePeriod"], "1d")
+        first_append_row = json.loads(append_transport.uploads[0]["data"].splitlines()[0])
+        self.assertEqual(first_append_row["availableAt"], "2024-07-01T00:00:00.000Z")
+        self.assertNotIn("pointKind", append_transport.calls[0]["body"])
+        self.assertNotIn("aggregatePeriod", append_transport.calls[0]["body"])
 
+        daily_points = [
+            {
+                "timestamp": f"2024-04-{(index % 28) + 1:02d}T00:00:00Z",
+                "value": index,
+                "ticker": f"TCK{index:05d}",
+            }
+            for index in range(20_000)
+        ]
         replace_transport = UploadingTransport(
             [
                 {
@@ -1636,19 +1688,21 @@ class Wave2PythonClientHardeningTests(unittest.TestCase):
                 },
                 {"operation": {"id": "job-r", "status": "queued"}},
                 {"operation": {"id": "job-r", "status": "completed"}},
-                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(points)}},
+                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(daily_points)}},
             ]
         )
         client_module.NexusTradeClient(transport=replace_transport).replace_custom_indicator_points(
             "ci-1",
-            points,
+            daily_points,
             idempotency_key="replace-pk",
             allow_shrink=True,
             point_kind="period_aggregate",
             aggregate_period="1d",
         )
-        self.assertEqual(replace_transport.calls[0]["body"]["pointKind"], "period_aggregate")
-        self.assertEqual(replace_transport.calls[0]["body"]["aggregatePeriod"], "1d")
+        first_replace_row = json.loads(replace_transport.uploads[0]["data"].splitlines()[0])
+        self.assertEqual(first_replace_row["availableAt"], "2024-04-02T00:00:00.000Z")
+        self.assertNotIn("pointKind", replace_transport.calls[0]["body"])
+        self.assertNotIn("aggregatePeriod", replace_transport.calls[0]["body"])
         self.assertEqual(replace_transport.calls[0]["body"]["mode"], "replace")
 
 

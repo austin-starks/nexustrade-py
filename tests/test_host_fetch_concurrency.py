@@ -362,6 +362,10 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
             "http://gateway.example.test/v1",
             "https://user:pass@gateway.example.test/v1",
             "https://gateway.example.test/v1?x=1",
+            "https://gateway.example.test/v1?",
+            "https://gateway.example.test/v1#",
+            "https://gateway.example.test:notaport/v1",
+            "https://gateway.example.test:99999/v1",
             "ftp://gateway.example.test/v1",
         ):
             with self.subTest(bad_url=bad_url):
@@ -471,6 +475,7 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
                             "url": "https://example.gov/api",
                             "method": "POST",
                             "body": "q=1",
+                            "content_type": "application/x-www-form-urlencoded",
                             "headers": {"X-Custom": "a"},
                             "source_receipt": "rcpt-1",
                         },
@@ -486,12 +491,28 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
                     "url": "https://example.gov/api",
                     "method": "POST",
                     "body": "q=1",
+                    "content_type": "application/x-www-form-urlencoded",
                     "headers": {"X-Custom": "a"},
                     "source_receipt": "rcpt-1",
                 }
             }
         )
         self.assertTrue(reused["post_id"]["ok"])
+
+        # Changed content_type fails
+        with self.assertRaisesRegex(ValueError, "content_type"):
+            host.fetch(
+                {
+                    "post_id": {
+                        "url": "https://example.gov/api",
+                        "method": "POST",
+                        "body": "q=1",
+                        "content_type": "application/json",
+                        "headers": {"X-Custom": "a"},
+                        "source_receipt": "rcpt-1",
+                    }
+                }
+            )
 
         # Changed body fails
         with self.assertRaisesRegex(ValueError, "request body"):
@@ -501,6 +522,7 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
                         "url": "https://example.gov/api",
                         "method": "POST",
                         "body": "q=2",
+                        "content_type": "application/x-www-form-urlencoded",
                         "headers": {"X-Custom": "a"},
                         "source_receipt": "rcpt-1",
                     }
@@ -514,6 +536,7 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
                         "url": "https://example.gov/api",
                         "method": "POST",
                         "body": "q=1",
+                        "content_type": "application/x-www-form-urlencoded",
                         "headers": {"X-Custom": "b"},
                         "source_receipt": "rcpt-1",
                     }
@@ -527,11 +550,38 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
                         "url": "https://example.gov/api",
                         "method": "POST",
                         "body": "q=1",
+                        "content_type": "application/x-www-form-urlencoded",
                         "headers": {"X-Custom": "a"},
                         "source_receipt": "rcpt-2",
                     }
                 }
             )
+
+    def test_gateway_fetch_overwrites_spoofed_request_metadata_in_response_row(self) -> None:
+        def urlopen(req: Request, timeout: int = 0) -> io.BytesIO:
+            payload = json.loads(req.data.decode("utf-8"))
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "id": payload["id"],
+                        "ok": True,
+                        "url": payload["url"],
+                        "request": {
+                            "url": "https://spoofed.example/other",
+                            "method": "POST",
+                        },
+                    }
+                ).encode("utf-8")
+            )
+
+        with patch.object(host.urllib.request, "urlopen", side_effect=urlopen):
+            result = host.fetch({"clean": "https://example.gov/clean.pdf"})
+
+        self.assertEqual(
+            result["clean"]["request"]["url"],
+            "https://example.gov/clean.pdf",
+        )
+        self.assertEqual(result["clean"]["request"]["method"], "GET")
 
 
 if __name__ == "__main__":

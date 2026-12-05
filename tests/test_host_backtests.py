@@ -138,8 +138,9 @@ class BrokeredBacktestBaselineTests(unittest.TestCase):
                 },
             },
         ):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(nt.UnsupportedBacktestOptionError) as raised:
                 host._normalize_backtest_spec(bad)
+            self.assertIsInstance(raised.exception, ValueError)
 
     def test_record_ran_backtests_and_portfolio_jobs_write_atomically(self):
         with tempfile.TemporaryDirectory() as tmpdir:

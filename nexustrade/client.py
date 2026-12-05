@@ -13,6 +13,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -169,10 +170,18 @@ def _encode_path_segment(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
+_PERCENT_ENCODED_DOT_SEGMENT = re.compile(r"^(?:\.|%2e){1,2}$", re.IGNORECASE)
+
+
 def _assert_no_traversal_segments(path: str) -> None:
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     for segment in path_only.split("/"):
-        if segment in (".", ".."):
+        decoded = urllib.parse.unquote(segment)
+        if (
+            segment in (".", "..")
+            or decoded in (".", "..")
+            or _PERCENT_ENCODED_DOT_SEGMENT.match(segment) is not None
+        ):
             raise ValueError(
                 f"Path must not contain '.' or '..' traversal segments: {path!r}"
             )
@@ -1480,8 +1489,6 @@ class NexusTradeClient:
             custom_indicator_id,
             points,
             idempotency_key=idempotency_key,
-            point_kind=point_kind,
-            aggregate_period=aggregate_period,
         )
         return {
             **self.get_custom_indicator(custom_indicator_id),
@@ -1568,8 +1575,6 @@ class NexusTradeClient:
             custom_indicator_id,
             normalized,
             idempotency_key=idempotency_key,
-            point_kind=point_kind,
-            aggregate_period=aggregate_period,
         )
         return {
             **self.get_custom_indicator(custom_indicator_id),
@@ -1617,8 +1622,6 @@ class NexusTradeClient:
             idempotency_key=idempotency_key,
             mode="replace",
             allow_shrink=allow_shrink,
-            point_kind=point_kind,
-            aggregate_period=aggregate_period,
         )
         return {**self.get_custom_indicator(custom_indicator_id), "upload": upload}
 
@@ -1669,8 +1672,6 @@ class NexusTradeClient:
         size_bytes: int | None = None,
         mode: str | None = None,
         allow_shrink: bool | None = None,
-        point_kind: str | None = None,
-        aggregate_period: str | None = None,
     ) -> dict[str, Any]:
         """Open an upload slot and return a presigned ``uploadUrl`` to PUT to.
 
@@ -1693,10 +1694,6 @@ class NexusTradeClient:
             body["mode"] = mode
         if allow_shrink is not None:
             body["allowShrink"] = allow_shrink
-        if point_kind is not None:
-            body["pointKind"] = point_kind
-        if aggregate_period is not None:
-            body["aggregatePeriod"] = aggregate_period
         response = self._transport.request(
             "POST",
             f"custom-indicators/{_encode_path_segment(custom_indicator_id)}/uploads",
@@ -1765,8 +1762,6 @@ class NexusTradeClient:
         idempotency_key: str,
         mode: str | None = None,
         allow_shrink: bool | None = None,
-        point_kind: str | None = None,
-        aggregate_period: str | None = None,
     ) -> dict[str, Any]:
         payload = _points_jsonl(points)
         if len(payload) > _MAX_UPLOAD_BYTES:
@@ -1790,8 +1785,6 @@ class NexusTradeClient:
             idempotency_key=idempotency_key,
             mode=mode,
             allow_shrink=allow_shrink,
-            point_kind=point_kind,
-            aggregate_period=aggregate_period,
         )
         job_id = str(ticket["jobId"])
         # No upload URL means this batch already reached the server on an

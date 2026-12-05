@@ -68,9 +68,13 @@ class _GatewayResponseTooLargeError(RuntimeError):
 
 def _validate_gateway_base_url(base: str) -> str:
     """Ensure gateway base URL uses HTTPS (or loopback HTTP) with no credentials."""
+    if "?" in base or "#" in base:
+        raise ValueError("OPENAI_BASE_URL must not contain a query or fragment.")
     parsed = urllib.parse.urlsplit(base)
     if not parsed.scheme or not parsed.hostname:
         raise ValueError("OPENAI_BASE_URL must be an absolute URL.")
+    # Accessing parsed.port validates the port syntax/range immediately.
+    _ = parsed.port
     scheme = parsed.scheme.lower()
     is_loopback = parsed.hostname.lower() in {"localhost", "127.0.0.1", "::1"}
     if scheme != "https" and not (scheme == "http" and is_loopback):
@@ -298,6 +302,7 @@ def _fetch_request_identity(spec: str | dict[str, Any]) -> dict[str, Any]:
             "url": spec.strip(),
             "method": "GET",
             "body": None,
+            "content_type": None,
             "headers": None,
             "source_receipt": None,
         }
@@ -305,11 +310,17 @@ def _fetch_request_identity(spec: str | dict[str, Any]) -> dict[str, Any]:
     normalized_headers = (
         dict(headers) if isinstance(headers, dict) and headers else None
     )
+    content_type = spec.get("content_type") or spec.get("contentType")
     source_receipt = spec.get("source_receipt") or spec.get("sourceReceipt")
     return {
         "url": _fetch_request_url(spec).strip(),
         "method": str(spec.get("method") or "GET").upper(),
         "body": spec.get("body"),
+        "content_type": (
+            content_type.strip()
+            if isinstance(content_type, str) and content_type.strip()
+            else None
+        ),
         "headers": normalized_headers,
         "source_receipt": (
             source_receipt.strip()
@@ -329,11 +340,17 @@ def _recorded_fetch_identity(row: dict[str, Any]) -> dict[str, Any] | None:
         normalized_headers = (
             dict(headers) if isinstance(headers, dict) and headers else None
         )
+        content_type = req.get("content_type") or req.get("contentType")
         source_receipt = req.get("source_receipt") or req.get("sourceReceipt")
         return {
             "url": recorded_url.strip(),
             "method": str(req.get("method") or "GET").upper(),
             "body": req.get("body"),
+            "content_type": (
+                content_type.strip()
+                if isinstance(content_type, str) and content_type.strip()
+                else None
+            ),
             "headers": normalized_headers,
             "source_receipt": (
                 source_receipt.strip()
@@ -348,11 +365,17 @@ def _recorded_fetch_identity(row: dict[str, Any]) -> dict[str, Any] | None:
     normalized_headers = (
         dict(headers) if isinstance(headers, dict) and headers else None
     )
+    content_type = row.get("content_type") or row.get("contentType")
     source_receipt = row.get("source_receipt") or row.get("sourceReceipt")
     return {
         "url": recorded_url.strip(),
         "method": str(row.get("method") or "GET").upper(),
         "body": row.get("body"),
+        "content_type": (
+            content_type.strip()
+            if isinstance(content_type, str) and content_type.strip()
+            else None
+        ),
         "headers": normalized_headers,
         "source_receipt": (
             source_receipt.strip()
@@ -391,6 +414,12 @@ def _assert_fetch_id_matches_request(
             f"fetch id {request_id!r} is already bound to a different request "
             "body; preserve the original specification or use a new deterministic "
             "versioned id"
+        )
+    if recorded["content_type"] != requested["content_type"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to a different "
+            "content_type; preserve the original specification or use a new "
+            "deterministic versioned id"
         )
     if recorded["headers"] != requested["headers"]:
         raise ValueError(
@@ -846,7 +875,7 @@ def _gateway_fetch_one(
             return _gateway_error_row(rid, spec, last_error)
         row.setdefault("id", rid)
         row.setdefault("url", _fetch_spec_url(spec))
-        row.setdefault("request", _fetch_request_identity(spec))
+        row["request"] = _fetch_request_identity(spec)
         return row
     return _gateway_error_row(rid, spec, last_error, status=last_status)
 
@@ -1406,9 +1435,12 @@ def _normalize_backtest_spec(item: dict[str, Any]) -> dict[str, Any]:
             if value is not None and key not in _SUPPORTED_BACKTEST_HANDLE_ARGS
         )
         if unsupported:
-            raise ValueError(
+            from nexustrade.client import UnsupportedBacktestOptionError
+
+            raise UnsupportedBacktestOptionError(
+                unsupported,
                 f"unsupported backtest option(s): {', '.join(unsupported)}; "
-                "refusing to launch a backtest with unforwarded options"
+                "refusing to launch a backtest with unforwarded options",
             )
         portfolio = item.get("portfolio")
         baseline_asset = _backtest_arg(args, "baseline_asset", "baselineAsset")
@@ -1438,9 +1470,12 @@ def _normalize_backtest_spec(item: dict[str, Any]) -> dict[str, Any]:
         key for key in _UNSUPPORTED_BACKTEST_FLAGS if item.get(key) is not None
     ]
     if unsupported_flat:
-        raise ValueError(
+        from nexustrade.client import UnsupportedBacktestOptionError
+
+        raise UnsupportedBacktestOptionError(
+            unsupported_flat,
             f"unsupported backtest option(s): {', '.join(unsupported_flat)}; "
-            "refusing to launch a backtest with unforwarded options"
+            "refusing to launch a backtest with unforwarded options",
         )
     if "dividendPolicy" in item and "dividend_policy" not in item:
         normalized_flat = dict(item)
@@ -2194,16 +2229,21 @@ def _read_gateway_chat_stream(response: Any) -> dict[str, Any]:
             if isinstance(choice.get("finish_reason"), str):
                 finish_reason = choice["finish_reason"]
 
+    limit = _MAX_GATEWAY_RESPONSE_BYTES
     total_bytes = 0
     while True:
-        line = response.readline()
+        remaining = limit - total_bytes + 1
+        try:
+            line = response.readline(remaining)
+        except TypeError:
+            line = response.readline()
         if not line:
             consume_event()
             break
         total_bytes += len(line)
-        if total_bytes > _MAX_GATEWAY_RESPONSE_BYTES:
+        if total_bytes > limit:
             raise _GatewayResponseTooLargeError(
-                f"gateway chat stream exceeded the {_MAX_GATEWAY_RESPONSE_BYTES}-byte limit"
+                f"gateway chat stream exceeded the {limit}-byte limit"
             )
         _touch_host_activity()
         decoded = line.decode("utf-8", errors="replace").rstrip("\r\n")

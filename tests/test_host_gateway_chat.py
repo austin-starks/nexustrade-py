@@ -440,6 +440,42 @@ class GatewayChatRetryTest(unittest.TestCase):
         self.assertEqual(calls, 2)
         self.assertEqual(sleep.call_count, 1)
 
+    def test_streaming_bounds_oversized_single_line_without_newline(self) -> None:
+        observed_sizes: list[int] = []
+
+        class _BoundedLineResponse:
+            def __init__(self, payload: bytes) -> None:
+                self._buf = BytesIO(payload)
+
+            def __enter__(self) -> "_BoundedLineResponse":
+                return self
+
+            def __exit__(self, *_: object) -> None:
+                return None
+
+            def readline(self, size: int = -1) -> bytes:
+                observed_sizes.append(size)
+                return self._buf.readline(size)
+
+        def fake_urlopen(*_: object, **__: object) -> _BoundedLineResponse:
+            return _BoundedLineResponse(b"data: " + (b"x" * 1024))
+
+        with (
+            patch.dict(
+                host.os.environ,
+                {
+                    "OPENAI_BASE_URL": "https://gateway.example",
+                    "OPENAI_API_KEY": "test-key",
+                },
+            ),
+            patch.object(host, "_MAX_GATEWAY_RESPONSE_BYTES", 64),
+            patch.object(host.urllib.request, "urlopen", fake_urlopen),
+            self.assertRaisesRegex(host._GatewayResponseTooLargeError, "64-byte limit"),
+        ):
+            host.gateway_chat(prompt="bounded stream test", stream=True)
+
+        self.assertEqual(observed_sizes, [65])
+
 
 if __name__ == "__main__":
     unittest.main()
