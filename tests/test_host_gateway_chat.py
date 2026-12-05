@@ -410,6 +410,36 @@ class GatewayChatRetryTest(unittest.TestCase):
 
         self.assertEqual(calls, 1)
 
+    def test_retries_429_as_transient_and_raises_transport_error_when_exhausted(self) -> None:
+        calls = 0
+
+        def fake_urlopen(*_: object, **__: object) -> _Response:
+            nonlocal calls
+            calls += 1
+            if calls < 2:
+                raise _http_error(429)
+            return _Response(
+                {"choices": [{"message": {"content": "ok"}}], "model": "test"}
+            )
+
+        with (
+            patch.dict(
+                host.os.environ,
+                {
+                    "OPENAI_BASE_URL": "https://gateway.example",
+                    "OPENAI_API_KEY": "test-key",
+                },
+            ),
+            patch.object(host.urllib.request, "urlopen", fake_urlopen),
+            patch.object(host.time, "sleep") as sleep,
+            patch.object(host.random, "uniform", return_value=0.1),
+        ):
+            result = host.gateway_chat(prompt="rate limited test")
+
+        self.assertEqual(result["model"], "test")
+        self.assertEqual(calls, 2)
+        self.assertEqual(sleep.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

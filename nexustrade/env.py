@@ -154,13 +154,19 @@ class LazyDotenv:
         return self._values is not None
 
 
+def live_environment_value(name: str) -> str | None:
+    """Read ``os.environ`` only. Blank is treated as absent."""
+    live = os.environ.get(name)
+    return live if live and live.strip() else None
+
+
 def environment_value(
     name: str,
     dotenv: "LazyDotenv | dict[str, str] | None" = None,
 ) -> str | None:
     """``os.environ`` first, then ``.env``. Blank is treated as absent."""
-    live = os.environ.get(name)
-    if live and live.strip():
+    live = live_environment_value(name)
+    if live is not None:
         return live
     if dotenv is None:
         dotenv = LazyDotenv()
@@ -173,6 +179,7 @@ __all__ = [
     "dotenv_disabled",
     "environment_value",
     "find_dotenv",
+    "live_environment_value",
     "load_dotenv_values",
     "parse_dotenv",
 ]

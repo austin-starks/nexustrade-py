@@ -1,0 +1,274 @@
+{
+  "minimum": {
+    "indicator": {
+      "type": "IndicatorAtCondition",
+      "indicators": [
+        {
+          "type": "Price",
+          "targetAsset": {
+            "type": "Stock",
+            "symbol": "IWM"
+          }
+        }
+      ],
+      "condition": {
+        "type": "Base",
+        "lhs": {
+          "type": "Price",
+          "targetAsset": {
+            "type": "Stock",
+            "symbol": "SPY"
+          }
+        },
+        "comparison": "greaterThan",
+        "rhs": {
+          "type": "Value",
+          "value": 100
+        }
+      },
+      "selection": "Minimum",
+      "initialValue": -100,
+      "window": {
+        "length": 4,
+        "interval": "Minute"
+      }
+    },
+    "rows": [
+      {
+        "minute": 0,
+        "IWM": 12,
+        "SPY": 90,
+        "expected": -100
+      },
+      {
+        "minute": 1,
+        "IWM": 9,
+        "SPY": 110,
+        "expected": 9
+      },
+      {
+        "minute": 2,
+        "IWM": 6,
+        "SPY": 90,
+        "expected": 9
+      },
+      {
+        "minute": 3,
+        "IWM": 11,
+        "SPY": 110,
+        "expected": 9
+      },
+      {
+        "minute": 4,
+        "IWM": 8,
+        "SPY": 110,
+        "expected": 8,
+        "restart": true
+      },
+      {
+        "minute": 5,
+        "IWM": 8,
+        "SPY": 110,
+        "expected": 8
+      },
+      {
+        "minute": 6,
+        "IWM": 7,
+        "SPY": 90,
+        "expected": 8
+      },
+      {
+        "minute": 8,
+        "IWM": 10,
+        "SPY": 90,
+        "expected": -100
+      },
+      {
+        "minute": 9,
+        "IWM": 11,
+        "SPY": 110,
+        "expected": 11
+      }
+    ]
+  },
+  "secondCrossing": {
+    "indicator": {
+      "type": "IndicatorAtCondition",
+      "indicators": [
+        {
+          "type": "Price",
+          "targetAsset": {
+            "type": "Stock",
+            "symbol": "QQQ",
+            "name": "QQQ"
+          }
+        }
+      ],
+      "selection": "First",
+      "initialValue": 0,
+      "condition": {
+        "type": "Then",
+        "window": {
+          "length": 60,
+          "interval": "Minute"
+        },
+        "conditions": [
+          {
+            "type": "Base",
+            "lhs": {
+              "type": "CrossAbove",
+              "indicators": [
+                {
+                  "type": "Price",
+                  "targetAsset": {
+                    "type": "Stock",
+                    "symbol": "IWM",
+                    "name": "IWM"
+                  }
+                },
+                {
+                  "type": "Value",
+                  "value": 100
+                }
+              ]
+            },
+            "comparison": "greaterThan",
+            "rhs": {
+              "type": "Value",
+              "value": 0
+            }
+          },
+          {
+            "type": "Base",
+            "lhs": {
+              "type": "CrossAbove",
+              "indicators": [
+                {
+                  "type": "Price",
+                  "targetAsset": {
+                    "type": "Stock",
+                    "symbol": "IWM",
+                    "name": "IWM"
+                  }
+                },
+                {
+                  "type": "Value",
+                  "value": 100
+                }
+              ]
+            },
+            "comparison": "greaterThan",
+            "rhs": {
+              "type": "Value",
+              "value": 0
+            }
+          }
+        ]
+      },
+      "clock": "Calendar"
+    },
+    "rows": [
+      {
+        "minute": 0,
+        "IWM": 99,
+        "QQQ": 200,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 1,
+        "IWM": 101,
+        "QQQ": 201,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 2,
+        "IWM": 102,
+        "QQQ": 202,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 3,
+        "IWM": 99,
+        "QQQ": 203,
+        "event": false,
+        "expected": 0,
+        "restart": true
+      },
+      {
+        "minute": 4,
+        "IWM": 103,
+        "QQQ": 204,
+        "event": true,
+        "expected": 204
+      },
+      {
+        "minute": 5,
+        "IWM": 104,
+        "QQQ": 205,
+        "event": false,
+        "expected": 204
+      },
+      {
+        "minute": 6,
+        "IWM": 99,
+        "QQQ": 206,
+        "event": false,
+        "expected": 204
+      },
+      {
+        "minute": 7,
+        "IWM": 105,
+        "QQQ": 207,
+        "event": true,
+        "expected": 204
+      }
+    ],
+    "expiredRows": [
+      {
+        "minute": 0,
+        "IWM": 99,
+        "QQQ": 200,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 1,
+        "IWM": 101,
+        "QQQ": 201,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 2,
+        "IWM": 99,
+        "QQQ": 202,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 70,
+        "IWM": 103,
+        "QQQ": 270,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 71,
+        "IWM": 99,
+        "QQQ": 271,
+        "event": false,
+        "expected": 0
+      },
+      {
+        "minute": 72,
+        "IWM": 105,
+        "QQQ": 272,
+        "event": true,
+        "expected": 272
+      }
+    ]
+  }
+}

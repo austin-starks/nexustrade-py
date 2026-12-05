@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
 import tempfile
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -281,6 +284,254 @@ class HostFetchGatewayOnlyTest(unittest.TestCase):
         self.assertTrue(result["pdf_1"]["ok"])
         self.assertEqual(calls["n"], host._GATEWAY_FETCH_ATTEMPTS)
         self.assertFalse(os.path.exists(self.requests_path))
+
+    def test_timeout_incomplete_read_and_bad_json_do_not_crash_siblings(self) -> None:
+        def urlopen(req: Request, timeout: int = 0) -> io.BytesIO:
+            payload = json.loads(req.data.decode("utf-8"))
+            rid = payload["id"]
+            if rid == "timeout":
+                raise TimeoutError("read timed out")
+            if rid == "incomplete":
+                raise http.client.IncompleteRead(b"partial")
+            if rid == "bad_json":
+                return io.BytesIO(b"{not-json")
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "id": rid,
+                        "ok": True,
+                        "url": payload["url"],
+                        "status": 200,
+                    }
+                ).encode("utf-8")
+            )
+
+        with patch.object(host.urllib.request, "urlopen", side_effect=urlopen):
+            result = host.fetch(
+                {
+                    "ok_sibling": "https://example.gov/ok.pdf",
+                    "timeout": "https://example.gov/timeout.pdf",
+                    "incomplete": "https://example.gov/incomplete.pdf",
+                    "bad_json": "https://example.gov/bad.pdf",
+                }
+            )
+
+        self.assertTrue(result["ok_sibling"]["ok"])
+        self.assertFalse(result["timeout"]["ok"])
+        self.assertIn("read timed out", result["timeout"]["error"])
+        self.assertFalse(result["incomplete"]["ok"])
+        self.assertFalse(result["bad_json"]["ok"])
+        self.assertIn("invalid JSON", result["bad_json"]["error"])
+
+    def test_run_sec_handles_timeout_and_incomplete_read(self) -> None:
+        for exc in (TimeoutError("sec read timed out"), http.client.IncompleteRead(b"")):
+            with self.subTest(exc=type(exc).__name__):
+                with patch.object(
+                    host.urllib.request, "urlopen", side_effect=exc
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "gateway transport"):
+                        host.run_sec({"id": "sec:1", "action": "statement"})
+
+    def test_oversized_gateway_response_fails_single_item_without_crashing_batch(self) -> None:
+        with patch.object(host, "_MAX_GATEWAY_RESPONSE_BYTES", 128):
+            def urlopen(req: Request, timeout: int = 0) -> io.BytesIO:
+                payload = json.loads(req.data.decode("utf-8"))
+                rid = payload["id"]
+                if rid == "huge":
+                    return io.BytesIO(b"x" * 200)
+                return io.BytesIO(
+                    json.dumps(
+                        {"id": rid, "ok": True, "url": payload["url"]}
+                    ).encode("utf-8")
+                )
+
+            with patch.object(host.urllib.request, "urlopen", side_effect=urlopen):
+                result = host.fetch(
+                    {
+                        "small": "https://example.gov/small.json",
+                        "huge": "https://example.gov/huge.json",
+                    }
+                )
+
+        self.assertTrue(result["small"]["ok"])
+        self.assertFalse(result["huge"]["ok"])
+        self.assertIn("exceeded", result["huge"]["error"])
+
+    def test_rejects_insecure_gateway_base_url_and_embedded_credentials(self) -> None:
+        for bad_url in (
+            "http://gateway.example.test/v1",
+            "https://user:pass@gateway.example.test/v1",
+            "https://gateway.example.test/v1?x=1",
+            "ftp://gateway.example.test/v1",
+        ):
+            with self.subTest(bad_url=bad_url):
+                with patch.dict(
+                    os.environ,
+                    {"OPENAI_BASE_URL": bad_url, "OPENAI_API_KEY": "sandbox-key"},
+                ):
+                    with self.assertRaises(ValueError):
+                        host.fetch({"a": "https://example.gov/a.pdf"})
+
+    def test_gateway_refuses_cross_origin_redirect_without_leaking_bearer(self) -> None:
+        leaked_headers: list[str | None] = []
+
+        class TargetHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                leaked_headers.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def do_POST(self) -> None:
+                self.do_GET()
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        target_server = ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+        target_port = target_server.server_address[1]
+        target_thread = Thread(target=target_server.serve_forever, daemon=True)
+        target_thread.start()
+        self.addCleanup(target_server.shutdown)
+        self.addCleanup(target_server.server_close)
+
+        class RedirectHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.send_response(302)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.1:{target_port}/steal",
+                )
+                self.end_headers()
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        gw_server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+        gw_port = gw_server.server_address[1]
+        gw_thread = Thread(target=gw_server.serve_forever, daemon=True)
+        gw_thread.start()
+        self.addCleanup(gw_server.shutdown)
+        self.addCleanup(gw_server.server_close)
+
+        with patch.dict(
+            os.environ,
+            {
+                "OPENAI_BASE_URL": f"http://127.0.0.1:{gw_port}/v1",
+                "OPENAI_API_KEY": "super-secret-token",
+                "NO_PROXY": "127.0.0.1,localhost",
+                "no_proxy": "127.0.0.1,localhost",
+                "HTTP_PROXY": "",
+                "http_proxy": "",
+            },
+        ):
+            result = host.fetch({"r1": "https://example.gov/a.pdf"})
+
+        self.assertFalse(result["r1"]["ok"])
+        self.assertIn("cross-origin redirect", result["r1"]["error"])
+        self.assertEqual(leaked_headers, [])
+
+    def test_fetch_id_mismatch_rejects_post_reusing_cached_get_or_different_body_headers_receipt(self) -> None:
+        # Cached legacy GET row
+        with open(self.results_path, "w", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "id": "same_id",
+                        "ok": True,
+                        "url": "https://example.gov/api",
+                        "status": 200,
+                    }
+                )
+                + "\n"
+            )
+
+        with self.assertRaisesRegex(ValueError, "method"):
+            host.fetch(
+                {
+                    "same_id": {
+                        "url": "https://example.gov/api",
+                        "method": "POST",
+                        "body": "q=1",
+                        "source_receipt": "rcpt-1",
+                    }
+                }
+            )
+
+        # Cached POST row with full request identity
+        with open(self.results_path, "w", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "id": "post_id",
+                        "ok": True,
+                        "url": "https://example.gov/api",
+                        "status": 200,
+                        "request": {
+                            "url": "https://example.gov/api",
+                            "method": "POST",
+                            "body": "q=1",
+                            "headers": {"X-Custom": "a"},
+                            "source_receipt": "rcpt-1",
+                        },
+                    }
+                )
+                + "\n"
+            )
+
+        # Exact match reuses cache
+        reused = host.fetch(
+            {
+                "post_id": {
+                    "url": "https://example.gov/api",
+                    "method": "POST",
+                    "body": "q=1",
+                    "headers": {"X-Custom": "a"},
+                    "source_receipt": "rcpt-1",
+                }
+            }
+        )
+        self.assertTrue(reused["post_id"]["ok"])
+
+        # Changed body fails
+        with self.assertRaisesRegex(ValueError, "request body"):
+            host.fetch(
+                {
+                    "post_id": {
+                        "url": "https://example.gov/api",
+                        "method": "POST",
+                        "body": "q=2",
+                        "headers": {"X-Custom": "a"},
+                        "source_receipt": "rcpt-1",
+                    }
+                }
+            )
+        # Changed headers fails
+        with self.assertRaisesRegex(ValueError, "request headers"):
+            host.fetch(
+                {
+                    "post_id": {
+                        "url": "https://example.gov/api",
+                        "method": "POST",
+                        "body": "q=1",
+                        "headers": {"X-Custom": "b"},
+                        "source_receipt": "rcpt-1",
+                    }
+                }
+            )
+        # Changed source_receipt fails
+        with self.assertRaisesRegex(ValueError, "source_receipt"):
+            host.fetch(
+                {
+                    "post_id": {
+                        "url": "https://example.gov/api",
+                        "method": "POST",
+                        "body": "q=1",
+                        "headers": {"X-Custom": "a"},
+                        "source_receipt": "rcpt-2",
+                    }
+                }
+            )
 
 
 if __name__ == "__main__":

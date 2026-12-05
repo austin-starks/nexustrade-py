@@ -1489,6 +1489,168 @@ class HttpTransportUploadTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "upload_failed")
         self.assertEqual(raised.exception.status, 403)
 
+    def test_put_bytes_refuses_redirects_via_no_redirect_handler(self) -> None:
+        handler = client_module._NoRedirectHandler()
+        request = urllib.request.Request(
+            "https://storage.example/put",
+            data=b"rows",
+            method="PUT",
+        )
+        with self.assertRaises(client_module.NexusTradeApiError) as raised:
+            handler.redirect_request(
+                request,
+                None,
+                302,
+                "Found",
+                {"Location": "https://other.example/put"},
+                "https://other.example/put",
+            )
+        self.assertEqual(raised.exception.code, "unsafe_redirect")
+        self.assertEqual(raised.exception.status, 302)
+
+
+class Wave2PythonClientHardeningTests(unittest.TestCase):
+    def test_create_backtest_rejects_preview_only_force_new_run_and_unknown_args(self) -> None:
+        import nexustrade as nt
+
+        transport = FakeTransport([])
+        client = client_module.NexusTradeClient(transport=transport)
+        book = nt.portfolio("Book", [nt.strategy("S", nt.always(), nt.buy(nt.stock_asset("SPY"), 100))])
+
+        for bad in (
+            nt.backtest(book, start_date="2024-01-01", end_date="2024-12-31", preview_only=True),
+            nt.backtest(book, start_date="2024-01-01", end_date="2024-12-31", force_new_run=True),
+            {
+                "tool": "backtest_portfolio",
+                "portfolio": book,
+                "args": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "future_unknown_opt": True,
+                },
+            },
+            {
+                "portfolioId": "p-1",
+                "startDate": "2024-01-01",
+                "endDate": "2024-12-31",
+                "previewOnly": True,
+            },
+        ):
+            with self.assertRaises(client_module.UnsupportedBacktestOptionError) as raised:
+                client.create_backtest(bad, idempotency_key="bt-bad")
+            self.assertIsInstance(raised.exception, ValueError)
+        self.assertEqual(transport.calls, [])
+
+    def test_wait_for_operation_preserves_workspace_session_expired_subclass(self) -> None:
+        def fetch(_: str) -> dict[str, object]:
+            raise client_module.NexusTradeWorkspaceSessionExpiredError(
+                401,
+                "session expired",
+            )
+
+        with self.assertRaises(client_module.NexusTradeWorkspaceSessionExpiredError) as raised:
+            client_module.wait_for_operation(
+                fetch,
+                "op-expired",
+                timeout_seconds=1,
+                poll_interval_seconds=0,
+            )
+        self.assertEqual(raised.exception.operation_id, "op-expired")
+        self.assertEqual(raised.exception.code, "workspace_session_expired")
+
+    def test_rejects_dot_traversal_segments_and_invalid_timeouts(self) -> None:
+        transport = client_module.HttpTransport("sk-test", "https://api.example/api/v1")
+        for bad_segment in ("", ".", ".."):
+            with self.assertRaises(ValueError):
+                client_module._encode_path_segment(bad_segment)
+        with self.assertRaises(ValueError):
+            transport.request("GET", "portfolios/../secret")
+        with self.assertRaises(ValueError):
+            transport.get_public_api("political-disclosures/./trades")
+
+        for bad_timeout in (True, False, float("nan"), float("inf"), float("-inf"), 0, -1):
+            with self.subTest(bad_timeout=bad_timeout):
+                with self.assertRaises(ValueError):
+                    client_module.HttpTransport(
+                        "sk-test",
+                        "https://api.example/api/v1",
+                        timeout_seconds=bad_timeout,  # type: ignore[arg-type]
+                    )
+
+        fake = FakeTransport(
+            [
+                {"brokerage": {"connected": False, "connectUrl": "https://nexustrade.io/connect"}}
+                for _ in range(4)
+            ]
+        )
+        client = client_module.NexusTradeClient(transport=fake)
+        for bad_timeout in (True, float("nan"), float("inf"), 0):
+            with self.assertRaises(ValueError):
+                client.connect_brokerage(
+                    "alpaca",
+                    wait=True,
+                    timeout_seconds=bad_timeout,  # type: ignore[arg-type]
+                )
+
+    def test_large_append_and_replace_forward_point_kind_and_aggregate_period(self) -> None:
+        points = [
+            {
+                "timestamp": f"2024-04-{(index % 28) + 1:02d}T00:00:00Z",
+                "value": index,
+                "ticker": f"TCK{index:05d}",
+            }
+            for index in range(20_000)
+        ]
+        append_transport = UploadingTransport(
+            [
+                {
+                    "ticket": {
+                        "jobId": "job-a",
+                        "uploadUrl": "https://storage.example/a",
+                        "headers": {"Content-Type": "application/x-ndjson"},
+                    }
+                },
+                {"operation": {"id": "job-a", "status": "queued"}},
+                {"operation": {"id": "job-a", "status": "completed"}},
+                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(points)}},
+            ]
+        )
+        client_module.NexusTradeClient(transport=append_transport).append_custom_indicator_points(
+            "ci-1",
+            points,
+            idempotency_key="append-pk",
+            point_kind="period_aggregate",
+            aggregate_period="1d",
+        )
+        self.assertEqual(append_transport.calls[0]["body"]["pointKind"], "period_aggregate")
+        self.assertEqual(append_transport.calls[0]["body"]["aggregatePeriod"], "1d")
+
+        replace_transport = UploadingTransport(
+            [
+                {
+                    "ticket": {
+                        "jobId": "job-r",
+                        "uploadUrl": "https://storage.example/r",
+                        "headers": {"Content-Type": "application/x-ndjson"},
+                    }
+                },
+                {"operation": {"id": "job-r", "status": "queued"}},
+                {"operation": {"id": "job-r", "status": "completed"}},
+                {"indicator": {"customIndicatorId": "ci-1", "pointCount": len(points)}},
+            ]
+        )
+        client_module.NexusTradeClient(transport=replace_transport).replace_custom_indicator_points(
+            "ci-1",
+            points,
+            idempotency_key="replace-pk",
+            allow_shrink=True,
+            point_kind="period_aggregate",
+            aggregate_period="1d",
+        )
+        self.assertEqual(replace_transport.calls[0]["body"]["pointKind"], "period_aggregate")
+        self.assertEqual(replace_transport.calls[0]["body"]["aggregatePeriod"], "1d")
+        self.assertEqual(replace_transport.calls[0]["body"]["mode"], "replace")
+
 
 if __name__ == "__main__":
     unittest.main()

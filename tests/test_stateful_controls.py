@@ -21,8 +21,13 @@ class StatefulControlsTests(unittest.TestCase):
             return CrossAbove(Price(stock_asset("IWM")),Value(100))>0
         indicator=IndicatorAtCondition(Price(stock_asset("QQQ")),
             andThen(60,"Minute",crossing(),crossing()),"First","Calendar",0)
-        path=Path(__file__).resolve().parents[3]/"app/src/model/indicators/testdata/conditional_capture.golden.json"
-        golden=json.loads(path.read_text())
+        here=Path(__file__).resolve()
+        vendored=here.parent/"fixtures"/"conditional_capture.golden.json"
+        golden=json.loads(vendored.read_text())
+        if len(here.parents)>3:
+            monorepo=here.parents[3]/"app/src/model/indicators/testdata/conditional_capture.golden.json"
+            if monorepo.is_file():
+                self.assertEqual(golden,json.loads(monorepo.read_text()))
         self.assertEqual(indicator.to_dict(),golden["secondCrossing"]["indicator"])
 
     def test_builders_serialize_compositional_trading_rules(self):

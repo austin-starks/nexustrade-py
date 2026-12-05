@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import random
 import sys
@@ -44,7 +45,7 @@ from nexustrade.congress import (
     congressional_query_params,
 )
 # sandbox-prune:end congress-surface
-from nexustrade.env import LazyDotenv, environment_value
+from nexustrade.env import LazyDotenv, live_environment_value
 from nexustrade._activity import touch_activity
 
 # sandbox-prune:begin agent-surface
@@ -127,8 +128,54 @@ class NexusTradeApiError(RuntimeError):
 class NexusTradeWorkspaceSessionExpiredError(NexusTradeApiError):
     """An explicitly supplied anonymous workspace can no longer be resumed."""
 
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(status, "workspace_session_expired", message)
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        operation_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            status,
+            "workspace_session_expired",
+            message,
+            operation_id,
+        )
+
+
+class UnsupportedBacktestOptionError(ValueError):
+    """Raised when a backtest option is unsupported by the SDK backtest endpoint."""
+
+    def __init__(
+        self,
+        unsupported_options: Sequence[str],
+        message: str | None = None,
+    ) -> None:
+        self.unsupported_options = tuple(unsupported_options)
+        super().__init__(
+            message
+            or (
+                "Backtest option(s) not supported by the NexusTrade SDK backtest "
+                f"endpoint: {', '.join(self.unsupported_options)}."
+            )
+        )
+
+
+def _encode_path_segment(value: str) -> str:
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise ValueError(
+            f"Invalid path segment {value!r}: must be a non-empty string other "
+            "than '.' or '..'."
+        )
+    return urllib.parse.quote(value, safe="")
+
+
+def _assert_no_traversal_segments(path: str) -> None:
+    path_only = path.split("?", 1)[0].split("#", 1)[0]
+    for segment in path_only.split("/"):
+        if segment in (".", ".."):
+            raise ValueError(
+                f"Path must not contain '.' or '..' traversal segments: {path!r}"
+            )
 
 
 def _is_retryable_upload_http_status(status: int) -> bool:
@@ -197,12 +244,47 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every HTTP redirect (matching `redirect: "manual"` on presigned PUTs)."""
+
+    def redirect_request(
+        self,
+        request: urllib.request.Request,
+        file_pointer: Any,
+        code: int,
+        message: str,
+        headers: Mapping[str, str],
+        new_url: str,
+    ) -> urllib.request.Request | None:
+        raise NexusTradeApiError(
+            code,
+            "unsafe_redirect",
+            "NexusTrade refused to follow a redirect on a presigned upload.",
+        )
+
+
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
 def _urlopen(
     request: urllib.request.Request,
     *,
     timeout: float,
 ) -> Any:
     return urllib.request.build_opener(_SameOriginRedirectHandler()).open(
+        request,
+        timeout=timeout,
+    )
+
+
+def _urlopen_no_redirect(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+) -> Any:
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(request, timeout=timeout)
+    return urllib.request.build_opener(_NoRedirectHandler()).open(
         request,
         timeout=timeout,
     )
@@ -283,8 +365,11 @@ class HttpTransport:
             raise ValueError(
                 "NexusTrade base_url must not contain a query or fragment."
             )
-        if not isinstance(self.timeout_seconds, (int, float)) or (
-            self.timeout_seconds <= 0
+        if (
+            isinstance(self.timeout_seconds, bool)
+            or not isinstance(self.timeout_seconds, (int, float))
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be positive.")
 
@@ -408,6 +493,7 @@ class HttpTransport:
         body: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        _assert_no_traversal_segments(path)
         url = f"{self.base_url.rstrip('/')}/nexustrade/{path.lstrip('/')}"
         payload = (
             json.dumps(dict(body), separators=(",", ":")).encode("utf-8")
@@ -428,6 +514,7 @@ class HttpTransport:
         return self._send(request)
 
     def get_public_api(self, path: str) -> dict[str, Any]:
+        _assert_no_traversal_segments(path)
         parsed = urllib.parse.urlsplit(self.base_url)
         url = urllib.parse.urlunsplit(
             (parsed.scheme, parsed.netloc, f"/api/{path.lstrip('/')}", "", "")
@@ -523,7 +610,7 @@ class HttpTransport:
             method="PUT",
         )
         try:
-            with urllib.request.urlopen(
+            with _urlopen_no_redirect(
                 request,
                 timeout=self.timeout_seconds,
             ) as response:
@@ -926,9 +1013,23 @@ def wait_for_operation(
     Transient read failures retry the same operation, with backoff, at most
     twice consecutively. Persistent outages retain their cause and operation id.
     """
-    if timeout_seconds <= 0:
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
         raise ValueError("timeout_seconds must be positive.")
-    if poll_interval_seconds < 0 or max_poll_interval_seconds < 0:
+    if (
+        isinstance(poll_interval_seconds, bool)
+        or not isinstance(poll_interval_seconds, (int, float))
+        or not math.isfinite(poll_interval_seconds)
+        or poll_interval_seconds < 0
+        or isinstance(max_poll_interval_seconds, bool)
+        or not isinstance(max_poll_interval_seconds, (int, float))
+        or not math.isfinite(max_poll_interval_seconds)
+        or max_poll_interval_seconds < 0
+    ):
         raise ValueError("poll intervals must not be negative.")
 
     deadline = time.monotonic() + timeout_seconds
@@ -944,6 +1045,12 @@ def wait_for_operation(
                          or error.status in (408, 429) or error.status >= 500)
             remaining = deadline - time.monotonic()
             if not transient or consecutive_errors >= 3 or remaining <= 0:
+                if isinstance(error, NexusTradeWorkspaceSessionExpiredError):
+                    raise NexusTradeWorkspaceSessionExpiredError(
+                        error.status,
+                        error.message,
+                        operation_id,
+                    ) from error
                 raise NexusTradeApiError(
                     error.status, error.code, error.message, operation_id,
                     retryable=error.retryable or transient,
@@ -1020,17 +1127,33 @@ class NexusTradeClient:
         # Lazy and memoized: the tree is walked at most once, and not at all
         # when the environment already answers — which is always true inside
         # run_compute, where the platform injects both variables.
+        # Never let a parent `.env` redirect an API key that came from
+        # os.environ or constructor arguments: `.env` NEXUSTRADE_API_BASE_URL
+        # is consulted only when NEXUSTRADE_API_KEY was loaded from that same
+        # `.env` file.
         dotenv = LazyDotenv()
-        resolved_key = (
-            api_key
-            if api_key is not None
-            else environment_value("NEXUSTRADE_API_KEY", dotenv)
-        )
-        resolved_url = (
-            base_url
-            if base_url is not None
-            else environment_value("NEXUSTRADE_API_BASE_URL", dotenv)
-        )
+        live_key = live_environment_value("NEXUSTRADE_API_KEY")
+        live_url = live_environment_value("NEXUSTRADE_API_BASE_URL")
+        resolved_key: str | None = None
+        api_key_from_dotenv = False
+        if api_key is not None:
+            resolved_key = api_key
+        elif live_key is not None:
+            resolved_key = live_key
+        else:
+            dotenv_key = dotenv.get("NEXUSTRADE_API_KEY")
+            if dotenv_key and dotenv_key.strip():
+                resolved_key = dotenv_key
+                api_key_from_dotenv = True
+        resolved_url: str | None = None
+        if base_url is not None:
+            resolved_url = base_url
+        elif live_url is not None:
+            resolved_url = live_url
+        elif api_key_from_dotenv:
+            dotenv_url = dotenv.get("NEXUSTRADE_API_BASE_URL")
+            if dotenv_url and dotenv_url.strip():
+                resolved_url = dotenv_url
         self._transport = HttpTransport(
             resolved_key,
             resolved_url or DEFAULT_API_BASE_URL,
@@ -1149,7 +1272,7 @@ class NexusTradeClient:
 
         response = self._transport.request(
             "GET",
-            f"portfolios/{urllib.parse.quote(portfolio_id, safe='')}",
+            f"portfolios/{_encode_path_segment(portfolio_id)}",
         )
         result = response.get("portfolio")
         if not isinstance(result, dict):
@@ -1178,7 +1301,7 @@ class NexusTradeClient:
             raise ValueError("update_portfolio needs at least one operation.")
         response = self._transport.request(
             "POST",
-            f"portfolios/{urllib.parse.quote(portfolio_id, safe='')}/operations",
+            f"portfolios/{_encode_path_segment(portfolio_id)}/operations",
             body={"operations": [dict(operation) for operation in operations]},
             idempotency_key=idempotency_key,
         )
@@ -1214,7 +1337,7 @@ class NexusTradeClient:
         response = self._transport.request(
             "POST",
             "shared-portfolios/"
-            f"{urllib.parse.quote(shared_portfolio_id, safe='')}/fork",
+            f"{_encode_path_segment(shared_portfolio_id)}/fork",
             body=body,
             idempotency_key=idempotency_key,
         )
@@ -1239,7 +1362,7 @@ class NexusTradeClient:
             body["frequency"] = frequency
         response = self._transport.request(
             "POST",
-            f"portfolios/{urllib.parse.quote(portfolio_id, safe='')}/deploy",
+            f"portfolios/{_encode_path_segment(portfolio_id)}/deploy",
             body=body,
         )
         result = response.get("deployment")
@@ -1256,7 +1379,7 @@ class NexusTradeClient:
     def undeploy(self, portfolio_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "POST",
-            f"portfolios/{urllib.parse.quote(portfolio_id, safe='')}/undeploy",
+            f"portfolios/{_encode_path_segment(portfolio_id)}/undeploy",
             body={},
         )
         result = response.get("undeployment")
@@ -1357,6 +1480,8 @@ class NexusTradeClient:
             custom_indicator_id,
             points,
             idempotency_key=idempotency_key,
+            point_kind=point_kind,
+            aggregate_period=aggregate_period,
         )
         return {
             **self.get_custom_indicator(custom_indicator_id),
@@ -1387,7 +1512,7 @@ class NexusTradeClient:
         return self._custom_indicator(
             self._transport.request(
                 "GET",
-                f"custom-indicators/{urllib.parse.quote(custom_indicator_id, safe='')}",
+                f"custom-indicators/{_encode_path_segment(custom_indicator_id)}",
             )
         )
 
@@ -1415,7 +1540,7 @@ class NexusTradeClient:
         )
         if not normalized:
             raise ValueError("append_custom_indicator_points needs at least one point.")
-        quoted = urllib.parse.quote(custom_indicator_id, safe="")
+        quoted = _encode_path_segment(custom_indicator_id)
         if _inline_point_bytes(normalized) <= _MAX_INLINE_POINT_BYTES:
             response = self._transport.request(
                 "POST",
@@ -1443,6 +1568,8 @@ class NexusTradeClient:
             custom_indicator_id,
             normalized,
             idempotency_key=idempotency_key,
+            point_kind=point_kind,
+            aggregate_period=aggregate_period,
         )
         return {
             **self.get_custom_indicator(custom_indicator_id),
@@ -1465,7 +1592,7 @@ class NexusTradeClient:
         )
         if not normalized:
             raise ValueError("replace_custom_indicator_points needs at least one point.")
-        quoted = urllib.parse.quote(custom_indicator_id, safe="")
+        quoted = _encode_path_segment(custom_indicator_id)
         if _inline_point_bytes(normalized) <= _MAX_INLINE_POINT_BYTES:
             return self._custom_indicator(
                 self._transport.request(
@@ -1490,6 +1617,8 @@ class NexusTradeClient:
             idempotency_key=idempotency_key,
             mode="replace",
             allow_shrink=allow_shrink,
+            point_kind=point_kind,
+            aggregate_period=aggregate_period,
         )
         return {**self.get_custom_indicator(custom_indicator_id), "upload": upload}
 
@@ -1500,7 +1629,7 @@ class NexusTradeClient:
         confirm: bool = False,
     ) -> dict[str, Any]:
         """Soft-archive an indicator; confirm when active portfolios use it."""
-        quoted = urllib.parse.quote(custom_indicator_id, safe="")
+        quoted = _encode_path_segment(custom_indicator_id)
         response = self._transport.request(
             "DELETE",
             f"custom-indicators/{quoted}",
@@ -1520,7 +1649,7 @@ class NexusTradeClient:
         custom_indicator_id: str,
     ) -> dict[str, Any]:
         """Restore a soft-archived indicator."""
-        quoted = urllib.parse.quote(custom_indicator_id, safe="")
+        quoted = _encode_path_segment(custom_indicator_id)
         return self._custom_indicator(
             self._transport.request(
                 "POST",
@@ -1540,6 +1669,8 @@ class NexusTradeClient:
         size_bytes: int | None = None,
         mode: str | None = None,
         allow_shrink: bool | None = None,
+        point_kind: str | None = None,
+        aggregate_period: str | None = None,
     ) -> dict[str, Any]:
         """Open an upload slot and return a presigned ``uploadUrl`` to PUT to.
 
@@ -1562,9 +1693,13 @@ class NexusTradeClient:
             body["mode"] = mode
         if allow_shrink is not None:
             body["allowShrink"] = allow_shrink
+        if point_kind is not None:
+            body["pointKind"] = point_kind
+        if aggregate_period is not None:
+            body["aggregatePeriod"] = aggregate_period
         response = self._transport.request(
             "POST",
-            f"custom-indicators/{urllib.parse.quote(custom_indicator_id, safe='')}/uploads",
+            f"custom-indicators/{_encode_path_segment(custom_indicator_id)}/uploads",
             body=body,
             idempotency_key=idempotency_key,
         )
@@ -1586,8 +1721,8 @@ class NexusTradeClient:
         return self._operation(
             self._transport.request(
                 "POST",
-                f"custom-indicators/{urllib.parse.quote(custom_indicator_id, safe='')}"
-                f"/uploads/{urllib.parse.quote(job_id, safe='')}/complete",
+                f"custom-indicators/{_encode_path_segment(custom_indicator_id)}"
+                f"/uploads/{_encode_path_segment(job_id)}/complete",
                 body={},
             )
         )
@@ -1601,8 +1736,8 @@ class NexusTradeClient:
         return self._operation(
             self._transport.request(
                 "GET",
-                f"custom-indicators/{urllib.parse.quote(custom_indicator_id, safe='')}"
-                f"/uploads/{urllib.parse.quote(job_id, safe='')}",
+                f"custom-indicators/{_encode_path_segment(custom_indicator_id)}"
+                f"/uploads/{_encode_path_segment(job_id)}",
             )
         )
 
@@ -1630,6 +1765,8 @@ class NexusTradeClient:
         idempotency_key: str,
         mode: str | None = None,
         allow_shrink: bool | None = None,
+        point_kind: str | None = None,
+        aggregate_period: str | None = None,
     ) -> dict[str, Any]:
         payload = _points_jsonl(points)
         if len(payload) > _MAX_UPLOAD_BYTES:
@@ -1653,6 +1790,8 @@ class NexusTradeClient:
             idempotency_key=idempotency_key,
             mode=mode,
             allow_shrink=allow_shrink,
+            point_kind=point_kind,
+            aggregate_period=aggregate_period,
         )
         job_id = str(ticket["jobId"])
         # No upload URL means this batch already reached the server on an
@@ -1702,7 +1841,7 @@ class NexusTradeClient:
         """Whether one named brokerage is connected."""
         response = self._transport.request(
             "GET",
-            f"brokerages/{urllib.parse.quote(brokerage, safe='')}",
+            f"brokerages/{_encode_path_segment(brokerage)}",
         )
         result = response.get("brokerage")
         if not isinstance(result, dict):
@@ -1749,6 +1888,21 @@ class NexusTradeClient:
                 "brokerage_not_connected",
                 message,
             )
+
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be positive.")
+        if (
+            isinstance(poll_interval_seconds, bool)
+            or not isinstance(poll_interval_seconds, (int, float))
+            or not math.isfinite(poll_interval_seconds)
+            or poll_interval_seconds < 0
+        ):
+            raise ValueError("poll_interval_seconds must not be negative.")
 
         print(message, flush=True)
         print(f"Waiting for {brokerage} to be connected…", flush=True)
@@ -1968,7 +2122,7 @@ class NexusTradeClient:
     def get_agent(self, agent_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "GET",
-            f"agents/{urllib.parse.quote(agent_id, safe='')}",
+            f"agents/{_encode_path_segment(agent_id)}",
         )
         agent = response.get("agent")
         if not isinstance(agent, dict):
@@ -1983,7 +2137,7 @@ class NexusTradeClient:
     def get_backtest(self, backtest_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "GET",
-            f"backtests/{urllib.parse.quote(backtest_id, safe='')}",
+            f"backtests/{_encode_path_segment(backtest_id)}",
         )
         return self._operation(response)
 
@@ -2014,7 +2168,7 @@ class NexusTradeClient:
         suffix = f"?{urllib.parse.urlencode(query)}" if query else ""
         return self._transport.request(
             "GET",
-            f"backtests/{urllib.parse.quote(backtest_id, safe='')}/history{suffix}",
+            f"backtests/{_encode_path_segment(backtest_id)}/history{suffix}",
         )
 
     def list_backtest_events(
@@ -2056,7 +2210,7 @@ class NexusTradeClient:
         suffix = f"?{urllib.parse.urlencode(query)}" if query else ""
         return self._transport.request(
             "GET",
-            f"backtests/{urllib.parse.quote(backtest_id, safe='')}/events{suffix}",
+            f"backtests/{_encode_path_segment(backtest_id)}/events{suffix}",
         )
 
     def create_optimization(
@@ -2076,7 +2230,7 @@ class NexusTradeClient:
         """Read optimization results. Requires a registered API key."""
         response = self._transport.request(
             "GET",
-            f"optimizations/{urllib.parse.quote(optimization_id, safe='')}",
+            f"optimizations/{_encode_path_segment(optimization_id)}",
         )
         return self._operation(response)
 
@@ -2097,7 +2251,7 @@ class NexusTradeClient:
         """Read sweep results. Requires a registered API key."""
         response = self._transport.request(
             "GET",
-            f"sweeps/{urllib.parse.quote(optimization_id, safe='')}",
+            f"sweeps/{_encode_path_segment(optimization_id)}",
         )
         return self._operation(response)
 
@@ -2117,7 +2271,7 @@ class NexusTradeClient:
     def get_walk_forward(self, study_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "GET",
-            f"walk-forward-studies/{urllib.parse.quote(study_id, safe='')}",
+            f"walk-forward-studies/{_encode_path_segment(study_id)}",
         )
         return self._operation(response)
 
@@ -2133,14 +2287,14 @@ class NexusTradeClient:
     def get_nl_screen(self, screen_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "GET",
-            f"nl/screens/{urllib.parse.quote(screen_id, safe='')}",
+            f"nl/screens/{_encode_path_segment(screen_id)}",
         )
         return self._operation(response)
 
     def cancel_nl_screen(self, screen_id: str) -> dict[str, Any]:
         response = self._transport.request(
             "POST",
-            f"nl/screens/{urllib.parse.quote(screen_id, safe='')}/cancel",
+            f"nl/screens/{_encode_path_segment(screen_id)}/cancel",
         )
         return self._operation(response)
 
@@ -2311,7 +2465,7 @@ class NexusTradeClient:
             PoliticianResponse,
             self._read_public_api(
                 "political-disclosures/politicians/"
-                f"{urllib.parse.quote(politician_id, safe='')}",
+                f"{_encode_path_segment(politician_id)}",
                 congressional_query_params(
                     ticker=ticker, action=action, instrument=instrument, sort=sort,
                     from_date=from_date, to_date=to_date, as_of=as_of,
@@ -2326,7 +2480,7 @@ class NexusTradeClient:
             PoliticianBot,
             self._read_public_api(
                 "political-disclosures/politicians/"
-                f"{urllib.parse.quote(politician_id, safe='')}/bot"
+                f"{_encode_path_segment(politician_id)}/bot"
             ),
         )
 
@@ -2379,7 +2533,7 @@ class NexusTradeClient:
         return cast(
             CongressionalFilerResponse,
             self._read_public_api(
-                f"political-disclosures/filers/{urllib.parse.quote(filer_key, safe='')}",
+                f"political-disclosures/filers/{_encode_path_segment(filer_key)}",
                 congressional_query_params(
                     ticker=ticker, action=action, instrument=instrument, sort=sort,
                     from_date=from_date, to_date=to_date, as_of=as_of,
@@ -2395,7 +2549,7 @@ class NexusTradeClient:
         return cast(
             CongressionalTradeResponse,
             self._read_public_api(
-                f"political-disclosures/trades/{urllib.parse.quote(event_id, safe='')}",
+                f"political-disclosures/trades/{_encode_path_segment(event_id)}",
                 congressional_query_params(as_of=as_of),
             ),
         )
@@ -2407,8 +2561,8 @@ class NexusTradeClient:
         return cast(
             CongressionalFilingResponse,
             self._read_public_api(
-                f"political-disclosures/filings/{urllib.parse.quote(chamber, safe='')}"
-                f"/{urllib.parse.quote(doc_id, safe='')}"
+                f"political-disclosures/filings/{_encode_path_segment(chamber)}"
+                f"/{_encode_path_segment(doc_id)}"
             ),
         )
 
@@ -2484,6 +2638,23 @@ class NexusTradeClient:
     def _backtest_input(item: Mapping[str, Any]) -> dict[str, Any]:
         tool = item.get("tool")
         if tool is None:
+            unsupported_raw = [
+                key
+                for key in (
+                    "previewOnly",
+                    "preview_only",
+                    "forceNewRun",
+                    "force_new_run",
+                )
+                if item.get(key) is not None
+            ]
+            if unsupported_raw:
+                raise UnsupportedBacktestOptionError(
+                    unsupported_raw,
+                    f"Backtest option(s) {', '.join(unsupported_raw)} are not "
+                    "supported by the NexusTrade SDK backtest endpoint; refusing "
+                    "to launch a backtest with those options dropped.",
+                )
             # Prefer portfolioId over an inline body when both are present.
             portfolio_id = item.get("portfolioId") or item.get("portfolio_id")
             if isinstance(portfolio_id, str) and portfolio_id:
@@ -2514,6 +2685,18 @@ class NexusTradeClient:
             "fee_config": "feeConfig",
             "dividend_policy": "dividendPolicy",
         }
+        unsupported_args = sorted(
+            key
+            for key, value in args.items()
+            if value is not None and key not in mapping
+        )
+        if unsupported_args:
+            raise UnsupportedBacktestOptionError(
+                unsupported_args,
+                f"Backtest option(s) {', '.join(unsupported_args)} are not "
+                "supported by the NexusTrade SDK backtest endpoint; refusing "
+                "to launch a backtest with unforwarded options.",
+            )
         normalized: dict[str, Any] = {"portfolio": dict(portfolio)}
         for source, target in mapping.items():
             value = args.get(source)
@@ -2563,8 +2746,10 @@ __all__ = [
     "HttpTransport",
     "NexusTradeApiError",
     "NexusTradeClient",
+    "NexusTradeWorkspaceSessionExpiredError",
     "PublicApiTransport",
     "Transport",
+    "UnsupportedBacktestOptionError",
     "UploadTransport",
     "create_custom_indicator",
     "create_portfolio",
