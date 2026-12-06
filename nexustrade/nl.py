@@ -7,7 +7,7 @@ one blocking call that returns a result object instead of a raw operation dict.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, TypeVar
+from typing import Any, Mapping, TypeVar, cast
 
 from nexustrade.client import NexusTradeClient
 
@@ -101,7 +101,7 @@ def _result_type(export: str, default: _Resolved) -> _Resolved:
     resolved = nexustrade._resolve_export(export)
     if not (isinstance(resolved, type) and issubclass(resolved, default)):
         raise TypeError(f"{export} must be a subclass of {default.__name__}.")
-    return resolved
+    return cast(_Resolved, resolved)
 
 
 def screen_stocks(

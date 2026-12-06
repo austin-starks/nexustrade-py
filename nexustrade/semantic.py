@@ -431,7 +431,7 @@ def _resolve_evidence_pointer_compat(
                 row, normalized_path
             )
         except SemanticProjectionError:
-            raise literal_error
+            raise literal_error from None
 
 
 def _requires_evidence(value: Any, requirement: EvidenceRequirement) -> bool:
