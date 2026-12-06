@@ -214,7 +214,7 @@ def normalize_target_schema(target_schema: Any) -> dict[str, list[str]]:
         )
 
     out: dict[str, list[str]] = {}
-    for field, spec in target_schema.items():
+    for field_name, spec in target_schema.items():
         # Wrapper key holding real field specs, e.g. {"rows": [{"name": ...}]}.
         if (
             isinstance(spec, (list, tuple))
@@ -223,7 +223,7 @@ def normalize_target_schema(target_schema: Any) -> dict[str, list[str]]:
         ):
             out.update(_fields_from_sequence(spec))
             continue
-        canonical = header_to_snake_case(str(field))
+        canonical = header_to_snake_case(str(field_name))
         if spec is None or isinstance(spec, str):
             # A human description of the column, NOT a list of aliases.
             out[canonical] = []
@@ -234,7 +234,7 @@ def normalize_target_schema(target_schema: Any) -> dict[str, list[str]]:
             out[canonical] = [str(a) for a in raw_aliases]
         else:
             raise TargetSchemaError(
-                f"field {field!r} has unsupported spec {spec!r}; use a description "
+                f"field {field_name!r} has unsupported spec {spec!r}; use a description "
                 "string, a list of aliases, or {'aliases': [...]}"
             )
     return out
@@ -243,10 +243,10 @@ def normalize_target_schema(target_schema: Any) -> dict[str, list[str]]:
 def build_schema_alias_map(target_schema: Any) -> dict[str, str]:
     """Map each snake_cased header/alias onto its canonical target field."""
     aliases: dict[str, str] = {}
-    for field, synonyms in normalize_target_schema(target_schema).items():
-        aliases[field] = field
+    for field_name, synonyms in normalize_target_schema(target_schema).items():
+        aliases[field_name] = field_name
         for synonym in synonyms:
-            aliases[header_to_snake_case(str(synonym))] = field
+            aliases[header_to_snake_case(str(synonym))] = field_name
     return aliases
 
 
@@ -362,8 +362,8 @@ def apply_row_schema(
             continue
         normalized = header_to_snake_case(str(key))
         out[alias_map.get(normalized, normalized)] = value
-    for field in fields:
-        out.setdefault(field, None)
+    for field_name in fields:
+        out.setdefault(field_name, None)
     return out
 
 
@@ -1610,7 +1610,7 @@ def _extract_pdf_document_group(
     # truthfully stamped under each filing, which `signal` reconciles into one
     # canonical event carrying both in `source_ids`. Multi-attribution belongs to
     # canonicalization; extraction stays 1:1 with the printed page.
-    mapping = [
+    mapping: list[dict[str, Any]] = [
         {"attachment": f"source-{index + 1}.pdf", "source_id": key}
         for index, (key, _) in enumerate(group)
     ]
@@ -1685,22 +1685,22 @@ def _extract_pdf_document_group(
                 raise RuntimeError("multi-document extraction omitted documents")
             raw_by_source_id: dict[str, dict[str, Any]] = {}
             conflicting_source_ids: set[str] = set()
-            for source_id, raw in document_entries:
-                if not isinstance(source_id, str) or source_id not in source_ids:
+            for entry_source_id, raw in document_entries:
+                if not isinstance(entry_source_id, str) or entry_source_id not in source_ids:
                     # An unattributable extra result cannot invalidate the valid,
                     # requested document results returned alongside it. Any
                     # requested id displaced by it is surfaced as missing below.
                     continue
                 if not isinstance(raw, dict):
-                    conflicting_source_ids.add(source_id)
+                    conflicting_source_ids.add(entry_source_id)
                     continue
-                previous = raw_by_source_id.get(source_id)
+                previous = raw_by_source_id.get(entry_source_id)
                 if previous is None:
-                    raw_by_source_id[source_id] = raw
+                    raw_by_source_id[entry_source_id] = raw
                 elif previous != raw:
                     # Never choose silently between conflicting model outputs for
                     # the same source. Byte-equivalent duplicates are harmless.
-                    conflicting_source_ids.add(source_id)
+                    conflicting_source_ids.add(entry_source_id)
 
             grouped: dict[str, dict[str, Any]] = {}
             for source_id in source_ids:
@@ -2263,7 +2263,7 @@ def extract_pdfs(
         effective_documents_per_request if use_group_extraction else 1
     )
     group_request_keys_by_key: dict[str, str] = {}
-    if use_group_extraction:
+    if use_group_extraction and normalized_schema is not None:
         for group in _partition_pdf_document_groups(
             items,
             documents_per_request=effective_documents_per_request,
@@ -2333,7 +2333,7 @@ def extract_pdfs(
     except Exception as exc:  # noqa: BLE001 - record calls remain authoritative
         print(f"document extraction batch registration failed: {exc}")
 
-    if use_group_extraction:
+    if use_group_extraction and normalized_schema is not None:
         grouped_results = _extract_pdf_document_groups(
             items,
             request_keys=request_keys,

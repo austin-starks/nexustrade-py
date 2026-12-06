@@ -20,7 +20,7 @@ Typical use — calendar predictor → session returns, then a null signed-retur
 
 from __future__ import annotations
 
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal, Sequence
 
 import numpy as np
 import pandas as pd

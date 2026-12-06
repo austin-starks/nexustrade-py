@@ -109,7 +109,7 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         file_pointer: Any,
         code: int,
         message: str,
-        headers: Mapping[str, str],
+        headers: http.client.HTTPMessage,
         new_url: str,
     ) -> urllib.request.Request | None:
         if _gateway_origin(request.full_url) != _gateway_origin(new_url):
@@ -1258,7 +1258,7 @@ def _legacy_portfolio_job_result(
     }
     return {
         id_field: operation_id,
-        "status": status_map.get(status, status),
+        "status": status_map.get(status, status) if isinstance(status, str) else status,
         **(
             {"error": operation["error"]}
             if isinstance(operation.get("error"), dict)
@@ -1714,15 +1714,15 @@ def submit_backtests(
             raise SystemExit(0)
         return []
 
-    out: list[dict[str, Any]] = []
+    legacy_out: list[dict[str, Any]] = []
     for rid in ids:  # original order; duplicates resolve to the same result
         result = results[rid]
         if not result.get("ok"):
             raise RuntimeError(f"backtest failed: {result.get('error')}")
-        data = result.get("data")
-        out.append(data if isinstance(data, dict) else {})
-    _record_ran_backtests(out)
-    return out
+        raw_data = result.get("data")
+        legacy_out.append(raw_data if isinstance(raw_data, dict) else {})
+    _record_ran_backtests(legacy_out)
+    return legacy_out
 
 
 def submit_backtest(item: dict[str, Any], *, _exit: bool = True) -> dict[str, Any]:
@@ -1915,7 +1915,7 @@ def _gateway_search(
                     if retry_resp.status != 202:
                         raise RuntimeError(
                             f"search({query!r}) resubmit HTTP {retry_resp.status}"
-                        )
+                        ) from exc
                 continue
             if exc.code == 502:
                 detail = _error_detail(exc)

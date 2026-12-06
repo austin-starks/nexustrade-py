@@ -9,9 +9,9 @@ advisory operation-state progress through its activity file.
 from __future__ import annotations
 
 import datetime
+import http.client
 import json
 import math
-import os
 import random
 import re
 import sys
@@ -227,7 +227,7 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         file_pointer: Any,
         code: int,
         message: str,
-        headers: Mapping[str, str],
+        headers: http.client.HTTPMessage,
         new_url: str,
     ) -> urllib.request.Request | None:
         if _origin(request.full_url) != _origin(new_url):
@@ -262,7 +262,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         file_pointer: Any,
         code: int,
         message: str,
-        headers: Mapping[str, str],
+        headers: http.client.HTTPMessage,
         new_url: str,
     ) -> urllib.request.Request | None:
         raise NexusTradeApiError(
@@ -858,12 +858,12 @@ def _point_kind_points(
             if available_at is None:
                 row["availableAt"] = derived
             elif available_day:
-                explicit = _normalize_date_only_availability(available_at)
-                if explicit < derived:
+                explicit_available = _normalize_date_only_availability(available_at)
+                if explicit_available < derived:
                     raise ValueError(
                         f"Point {index + 1}: available_at precedes the aggregate close."
                     )
-                row["availableAt"] = explicit
+                row["availableAt"] = explicit_available
             elif available_time and available_time < datetime.datetime.combine(
                 period_end, datetime.time(), datetime.timezone.utc
             ):
@@ -893,7 +893,7 @@ class AuthoredPortfolioPatch(TypedDict, total=False):
     deployment: Mapping[str, Any]
     policy: Mapping[str, Any]
     dividendPolicy: Literal["cash", "reinvest"]
-    cashSettlement: Optional[Literal["T1"]]
+    cashSettlement: Literal["T1"] | None
     alertsEnabled: bool
     supportsFractionalShares: bool
     supportsCrypto: bool
@@ -2690,12 +2690,12 @@ class NexusTradeClient:
                 "supported by the NexusTrade SDK backtest endpoint; refusing "
                 "to launch a backtest with unforwarded options.",
             )
-        normalized: dict[str, Any] = {"portfolio": dict(portfolio)}
+        normalized_handle: dict[str, Any] = {"portfolio": dict(portfolio)}
         for source, target in mapping.items():
             value = args.get(source)
             if value is not None:
-                normalized[target] = value
-        return normalized
+                normalized_handle[target] = value
+        return normalized_handle
 
     @staticmethod
     def _operation(response: Mapping[str, Any]) -> dict[str, Any]:

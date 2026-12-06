@@ -330,6 +330,8 @@ def andThen(
         would kill an intraday setup
     """
     if isinstance(length, dict):
+        if not isinstance(interval, Condition):
+            raise TypeError(f"expected Condition, got {interval!r}")
         return Condition({"type": "Then", **length,
             "conditions": [_condition_dict(c) for c in (interval, *conditions)]})
     return Condition(
@@ -364,7 +366,10 @@ def _deployment_budget(value: Dict[str, Any]) -> Dict[str, Any]:
         raise TypeError("total_budget must be a dict")
     if value.get("type") not in ("percent of portfolio", "dollars"):
         raise ValueError("total_budget.type must be percent of portfolio or dollars")
-    return {**value, "amount": _indicator_dict(value.get("amount"))}
+    amount = value.get("amount")
+    if not isinstance(amount, Indicator):
+        raise TypeError(f"expected Indicator, got {amount!r}")
+    return {**value, "amount": _indicator_dict(amount)}
 
 
 def _condition_dict(value: Condition) -> Dict[str, Any]:
@@ -479,8 +484,9 @@ def buy(
     allocation_type: str = "percent of portfolio",
     *, execution_priority: Optional[int] = None, funding: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    options = {}
-    if execution_priority is not None: options["executionPriority"] = execution_priority
+    options: Dict[str, Any] = {}
+    if execution_priority is not None:
+        options["executionPriority"] = execution_priority
     if funding is not None:
         options["funding"] = {key: value.d if isinstance(value, (Condition, Indicator)) else value
                               for key, value in funding.items()}
