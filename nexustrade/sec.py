@@ -91,9 +91,11 @@ def _validated_periods(periods: int) -> int:
 
 
 def _validated_cadence(cadence: str) -> Cadence:
-    if cadence not in ("annual", "quarterly"):
-        raise ValueError("cadence must be 'annual' or 'quarterly'")
-    return cadence
+    if cadence == "annual":
+        return "annual"
+    if cadence == "quarterly":
+        return "quarterly"
+    raise ValueError("cadence must be 'annual' or 'quarterly'")
 
 
 def _validated_as_of(as_of: str | None) -> str | None:
@@ -382,7 +384,8 @@ def select_facts(
     if concepts is not None and (not isinstance(concepts, list) or
                                 not all(isinstance(tag, str) for tag in concepts)):
         raise ValueError("normalized_query.concepts must be a list or null")
-    resolved, errors = {}, []
+    resolved: dict[str, Any] = {}
+    errors: list[dict[str, Any]] = []
     for name, selector in selections.items():
         _validate_fact_selector(name, selector)
         period = _required_as_of(selector["period_end"]).replace("-", "")
@@ -543,7 +546,10 @@ def latest_statement(
     """
     if as_of is None:
         raise ValueError("as_of is required")
-    day = dt.date.fromisoformat(_validated_as_of(as_of))
+    validated_as_of = _validated_as_of(as_of)
+    if validated_as_of is None:
+        raise ValueError("as_of is required")
+    day = dt.date.fromisoformat(validated_as_of)
     cutoff = dt.datetime.combine(day, dt.time.max, tzinfo=dt.timezone.utc)
     if isinstance(required_fields, str) or not all(isinstance(k, str) and k for k in required_fields):
         raise ValueError("required_fields must contain field names")

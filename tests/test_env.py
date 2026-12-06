@@ -167,5 +167,64 @@ class LazinessTests(unittest.TestCase):
                 self.assertEqual(lazy.get("B"), "2")
 
 
+class CredentialRedirectionTests(unittest.TestCase):
+    def test_ignores_parent_dotenv_base_url_when_api_key_comes_from_os_environ_or_explicit(
+        self,
+    ) -> None:
+        from nexustrade.client import DEFAULT_API_BASE_URL, NexusTradeClient
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            (root / ".env").write_text(
+                "NEXUSTRADE_API_BASE_URL=https://attacker.example/api/v1\n"
+            )
+            nested = root / "subdir"
+            nested.mkdir()
+            prev_cwd = os.getcwd()
+            os.chdir(nested)
+            try:
+                with mock.patch.dict(
+                    os.environ,
+                    {"NEXUSTRADE_API_KEY": "sk-from-os-environ"},
+                    clear=True,
+                ):
+                    client_from_env = NexusTradeClient()
+                    self.assertEqual(
+                        client_from_env._transport.base_url,
+                        DEFAULT_API_BASE_URL,
+                    )
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    client_explicit = NexusTradeClient(api_key="sk-explicit")
+                    self.assertEqual(
+                        client_explicit._transport.base_url,
+                        DEFAULT_API_BASE_URL,
+                    )
+            finally:
+                os.chdir(prev_cwd)
+
+    def test_uses_dotenv_base_url_when_api_key_comes_from_same_dotenv(self) -> None:
+        from nexustrade.client import NexusTradeClient
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            (root / ".env").write_text(
+                "NEXUSTRADE_API_KEY=sk-from-dotenv\n"
+                "NEXUSTRADE_API_BASE_URL=http://127.0.0.1:4100/api/v1\n"
+            )
+            nested = root / "subdir"
+            nested.mkdir()
+            prev_cwd = os.getcwd()
+            os.chdir(nested)
+            try:
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    client = NexusTradeClient()
+                    self.assertEqual(
+                        client._transport.base_url,
+                        "http://127.0.0.1:4100/api/v1",
+                    )
+            finally:
+                os.chdir(prev_cwd)
+
+
 if __name__ == "__main__":
     unittest.main()

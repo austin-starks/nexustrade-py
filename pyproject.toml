@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nexustrade"
-version = "5.8.0"
+version = "5.9.1"
 description = "Typed Python SDK for NexusTrade portfolio authoring, backtesting, and optimization"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 authors = [{ name = "Starks Technology" }]
 keywords = ["nexustrade", "trading", "backtesting", "algorithmic-trading", "portfolio"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Financial and Insurance Industry",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
@@ -92,3 +92,24 @@ exclude = [
   "**/__pycache__",
   "dist",
 ]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["nexustrade", "scripts"]
+ignore_missing_imports = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "W"]
+ignore = ["E501", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Top-level package re-exports generated builder & congress symbols via star-imports.
+"nexustrade/__init__.py" = ["F403"]

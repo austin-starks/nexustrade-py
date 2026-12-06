@@ -330,6 +330,8 @@ def andThen(
         would kill an intraday setup
     """
     if isinstance(length, dict):
+        if not isinstance(interval, Condition):
+            raise TypeError(f"expected Condition, got {interval!r}")
         return Condition({"type": "Then", **length,
             "conditions": [_condition_dict(c) for c in (interval, *conditions)]})
     return Condition(
@@ -364,7 +366,10 @@ def _deployment_budget(value: Dict[str, Any]) -> Dict[str, Any]:
         raise TypeError("total_budget must be a dict")
     if value.get("type") not in ("percent of portfolio", "dollars"):
         raise ValueError("total_budget.type must be percent of portfolio or dollars")
-    return {**value, "amount": _indicator_dict(value.get("amount"))}
+    amount = value.get("amount")
+    if not isinstance(amount, Indicator):
+        raise TypeError(f"expected Indicator, got {amount!r}")
+    return {**value, "amount": _indicator_dict(amount)}
 
 
 def _condition_dict(value: Condition) -> Dict[str, Any]:
@@ -479,8 +484,9 @@ def buy(
     allocation_type: str = "percent of portfolio",
     *, execution_priority: Optional[int] = None, funding: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    options = {}
-    if execution_priority is not None: options["executionPriority"] = execution_priority
+    options: Dict[str, Any] = {}
+    if execution_priority is not None:
+        options["executionPriority"] = execution_priority
     if funding is not None:
         options["funding"] = {key: value.d if isinstance(value, (Condition, Indicator)) else value
                               for key, value in funding.items()}
@@ -1125,6 +1131,8 @@ def close_option(
     option_type: Optional[str] = None,
     direction: Optional[str] = None,
     spread_type: Optional[str] = None,
+    min_dte: Optional[int] = None,
+    max_dte: Optional[int] = None,
     close_scope: Optional[str] = None,
     triggers: Optional[Sequence[Dict[str, Any]]] = None,
     quantity: Optional[Dict[str, Any]] = None,
@@ -1138,6 +1146,8 @@ def close_option(
             "optionType": option_type,
             "direction": direction,
             "spreadType": spread_type,
+            "minDte": min_dte,
+            "maxDte": max_dte,
             "closeScope": close_scope,
             "triggers": list(triggers) if triggers is not None else None,
             "quantity": quantity,
@@ -1710,8 +1720,8 @@ def DaysSinceOptionOrder(
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
     position_effect: Literal["open", "close"],
-    min_dte: float,
-    max_dte: float,
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
 ) -> Indicator:
     """The number of days since the most recent option order matching the specified filters. Supports filtering by underlying, option type (call/put), spread type, direction (long/short), position effect (open/close), and days to expiration at order time. Range: >= 0 (days), or a large number if no matching order exists.
@@ -1720,8 +1730,8 @@ def DaysSinceOptionOrder(
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
     position_effect: Filter by Open (entering position) or Close (exiting). Leave empty for all.
-    min_dte: Minimum days to expiration at order time. Leave empty for no minimum.
-    max_dte: Maximum days to expiration at order time. Leave empty for no maximum.
+    min_dte: Minimum days to expiration at order time, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration at order time, inclusive. Leave empty for no maximum.
     order_status: Matches option order events with this status
     """
     d: Dict[str, Any] = {"type": "DaysSinceOptionOrder"}
@@ -1730,8 +1740,10 @@ def DaysSinceOptionOrder(
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
-    d["minDte"] = min_dte
-    d["maxDte"] = max_dte
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     d["orderStatus"] = _enum(order_status, ["Pending","Accepted","Pending User Approval","Canceled","Filled","Partially Filled"], "order_status")
     return Indicator(d)
 
@@ -2607,8 +2619,8 @@ def MinutesSinceOptionOrder(
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
     position_effect: Literal["open", "close"],
-    min_dte: float,
-    max_dte: float,
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
 ) -> Indicator:
     """The number of minutes since the most recent option order matching the specified filters. Same filters as Days Since Option Order but measured in minutes for intraday strategies. Range: >= 0 (minutes), or a large number if no matching order exists.
@@ -2617,8 +2629,8 @@ def MinutesSinceOptionOrder(
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
     position_effect: Filter by Open (entering position) or Close (exiting). Leave empty for all.
-    min_dte: Minimum days to expiration at order time. Leave empty for no minimum.
-    max_dte: Maximum days to expiration at order time. Leave empty for no maximum.
+    min_dte: Minimum days to expiration at order time, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration at order time, inclusive. Leave empty for no maximum.
     order_status: Matches option order events with this status
     """
     d: Dict[str, Any] = {"type": "MinutesSinceOptionOrder"}
@@ -2627,8 +2639,10 @@ def MinutesSinceOptionOrder(
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
-    d["minDte"] = min_dte
-    d["maxDte"] = max_dte
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     d["orderStatus"] = _enum(order_status, ["Pending","Accepted","Pending User Approval","Canceled","Filled","Partially Filled"], "order_status")
     return Indicator(d)
 
@@ -2852,18 +2866,26 @@ def OptionCollateral(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the total collateral locked across option spreads matching the filter. Range: 0 to ∞ (dollars).
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionCollateral"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionCollateral")
@@ -2873,6 +2895,8 @@ def OptionDaysHeld(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
 ) -> Indicator:
     """Returns the minimum or maximum days since entry across option spreads matching the filter. Range: 0 to ∞.
@@ -2880,6 +2904,8 @@ def OptionDaysHeld(
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     min_or_max: Return minimum or maximum value across matching spreads.
     """
     d: Dict[str, Any] = {"type": "OptionDaysHeld"}
@@ -2887,6 +2913,10 @@ def OptionDaysHeld(
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     d["minOrMax"] = _enum(min_or_max, ["min","max"], "min_or_max")
     return Indicator(d)
 
@@ -2897,6 +2927,8 @@ def OptionDaysToExpiration(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
 ) -> Indicator:
     """Returns the minimum or maximum days to expiration across option spreads matching the filter. Range: 0 to 365+.
@@ -2904,6 +2936,8 @@ def OptionDaysToExpiration(
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     min_or_max: Return minimum or maximum value across matching spreads.
     """
     d: Dict[str, Any] = {"type": "OptionDaysToExpiration"}
@@ -2911,6 +2945,10 @@ def OptionDaysToExpiration(
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     d["minOrMax"] = _enum(min_or_max, ["min","max"], "min_or_max")
     return Indicator(d)
 
@@ -2929,18 +2967,26 @@ def OptionPositionCount(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the number of open option contract positions/legs matching the filter criteria. Portfolio-wide (no underlying, option type, direction, or spread filters): open legs plus legs reserved by earlier true OpenOption signals in the same tick's strategy loop. Filtered counts (e.g. per ticker) use open legs only. Use Option Spread Count for multi-leg spread groups. Range: 0 to ∞.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionPositionCount"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionPositionCount")
@@ -2950,18 +2996,26 @@ def OptionPositionMaxDrawdown(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Peak-to-current drawdown of the aggregated P&L percentage across option spreads matching the filter. Stateful counterpart of the Option Position P&L% indicator (OptionPositionPercentChange): while that indicator returns the current P&L percentage, this one tracks the highest value observed and returns how far the position has fallen from that peak. Resets when no matching spreads remain so a fresh entry starts from a clean peak. Range: >= 0 (percentage points of P&L).
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionPositionMaxDrawdown"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionPositionMaxDrawdown")
@@ -2971,18 +3025,26 @@ def OptionPositionPercentChange(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the weighted average P&L percentage across option spreads matching the filter. Range: -100% to ∞.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionPositionPercentChange"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionPositionPercentChange")
@@ -2992,18 +3054,26 @@ def OptionPositionValue(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the total market value of option spreads matching the filter criteria. Range: 0 to ∞ (dollars).
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionPositionValue"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionPositionValue")
@@ -3054,18 +3124,26 @@ def OptionSpreadCount(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the number of distinct economic open multi-leg option spreads matching the filter criteria, deduplicating equal economic spread keys. Does not count standalone single-leg option positions. Range: 0 to ∞.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionSpreadCount"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionSpreadCount")
@@ -3075,18 +3153,26 @@ def OptionSpreadEntryPrice(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the net price per share paid or collected to open the option spreads matching the filter: positive for a net debit, negative for a net credit. Several matching spreads average by contracts. Has no value when no matching spread is open. Use it as an option limit amount to price one spread off another spread's fill; wrap a credit spread's price in Absolute Value first, because a limit must be positive. Range: -∞ to ∞ (dollars per share).
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionSpreadEntryPrice"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionSpreadEntryPrice")
@@ -3096,6 +3182,8 @@ def OptionSpreadLegStrike(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
     leg: Literal["short", "long"] = "short",
     min_or_max: Literal["min", "max"] = "min",
 ) -> Indicator:
@@ -3104,6 +3192,8 @@ def OptionSpreadLegStrike(
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     leg: Which leg of each matching spread supplies the strike.
     min_or_max: Return minimum or maximum value across matching spreads.
     """
@@ -3112,6 +3202,10 @@ def OptionSpreadLegStrike(
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     d["leg"] = _enum(leg, ["short","long"], "leg")
     d["minOrMax"] = _enum(min_or_max, ["min","max"], "min_or_max")
     return Indicator(d)
@@ -3123,18 +3217,26 @@ def OptionUnrealizedPnL(
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
     spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    min_dte: Optional[float] = None,
+    max_dte: Optional[float] = None,
 ) -> Indicator:
     """Returns the total unrealized P&L in dollars across option spreads matching the filter. Range: -∞ to ∞ (dollars).
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
     spread_type: Filter by spread type. Leave empty for all.
+    min_dte: Minimum days to expiration on the evaluation date, inclusive. Leave empty for no minimum.
+    max_dte: Maximum days to expiration on the evaluation date, inclusive. Leave empty for no maximum.
     """
     d: Dict[str, Any] = {"type": "OptionUnrealizedPnL"}
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
     d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if min_dte is not None:
+        d["minDte"] = min_dte
+    if max_dte is not None:
+        d["maxDte"] = max_dte
     return Indicator(d)
 
 __all__.append("OptionUnrealizedPnL")
@@ -3885,8 +3987,8 @@ def optimization(
     start_date: Optimization start date (ISO format, e.g. 2024-01-01). Minute has ONE cap: 730 days of minute data, counting minute-indicator warmup. The 90-day first look is a default for callers who name no dates, not a ceiling — pass the window the question needs.
     end_date: Optimization end date (ISO format, e.g. 2024-12-31). Minute selected range plus minute-indicator warmup cannot exceed 730 days of minute data.
     fitness_functions: Fitness functions: sharpeRatio, sortinoRatio, winRate, profitFactor, calmarRatio, maxDrawdown, avgDrawdown, percentChange, dollarsSold, ulcerPerformanceIndex, participationRate, distinctUnderlyingsTraded, medianDeployment
-    population_size: Population size for genetic algorithm (default 6, range 3-12) Range 3..12.
-    num_generations: Number of generations (default 6, max 10) Range 1..10.
+    population_size: Population size for genetic algorithm (range 3-12). Omit to use the default of 6, which is reduced when the full-size quote would be expensive; the response states the full-size price. Range 3..12.
+    num_generations: Number of generations (max 10). Omit to use the default of 6, which is reduced when the full-size quote would be expensive; the response states the full-size price. Range 1..10.
     num_windows: Number of rolling training windows (default 3, max 20) Range 1..20.
     training_percent: Whole-percent share of the requested date range used for training; the remaining tail is validation (default 75). Uses app-style percent units, e.g. 75 not 0.75. Range 10..95.
     window_overlap_percent: Whole-percent overlap between adjacent rolling training windows (default 50). Uses app-style percent units, e.g. 50 not 0.5. Range 0..95.

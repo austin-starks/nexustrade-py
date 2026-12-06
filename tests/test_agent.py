@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Mapping
 
 from nexustrade import NexusTradeApiError, NexusTradeClient
@@ -18,6 +19,7 @@ class ScriptedTransport:
         self.sticky = sticky
         self.last: dict[str, Any] | None = None
         self.calls: list[tuple[str, str, Any]] = []
+        self.idempotency_keys: list[tuple[str, str | None]] = []
 
     def request(
         self,
@@ -28,6 +30,7 @@ class ScriptedTransport:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         self.calls.append((method, path, body))
+        self.idempotency_keys.append((path, idempotency_key))
         if path == "agents":
             return {"agent": {"id": "agent-1", "status": "initializing"}}
         # The real client appends a query string, so match on the segment.
@@ -225,6 +228,45 @@ class AgentIterationTests(unittest.TestCase):
         self.assertEqual([e.text for e in run], ["resumed"])
         events_call = next(c for c in transport.calls if "/events" in c[1])
         self.assertIn("cursor=opaque-cursor", events_call[1])
+
+    def test_parallel_and_reattached_actions_use_distinct_idempotency_keys(self) -> None:
+        client, transport = _client([])
+        run1 = client.create_agent("x", idempotency_key="create-1")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(run1.say, "first")
+            f2 = pool.submit(run1.say, "second")
+            f1.result()
+            f2.result()
+        run1.approve()
+
+        run2 = client.attach_agent("agent-1")
+        run2.approve()
+        run2.approve(idempotency_key="explicit-step-key")
+
+        msg_keys = [
+            key
+            for path, key in transport.idempotency_keys
+            if path == "agents/agent-1/messages"
+        ]
+        self.assertEqual(len(msg_keys), 2)
+        self.assertIsNotNone(msg_keys[0])
+        self.assertNotEqual(msg_keys[0], msg_keys[1])
+
+        approve_keys = [
+            key
+            for path, key in transport.idempotency_keys
+            if path == "agents/agent-1/approve"
+        ]
+        self.assertEqual(len(approve_keys), 3)
+        self.assertNotEqual(approve_keys[0], approve_keys[1])
+        self.assertEqual(approve_keys[2], "explicit-step-key")
+
+    def test_rejects_dot_traversal_agent_ids(self) -> None:
+        client, _ = _client([])
+        for bad in ("", ".", ".."):
+            with self.assertRaises(ValueError):
+                client.get_agent(bad)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ REPORT_INPUTS_MAX_BYTES = 4 * 1024 * 1024
 REPORT_JSON_MAX_DEPTH = 128
 
 def assert_report_envelope(value: Any) -> None:
-    pending = [(value, 0, frozenset())]
+    pending: list[tuple[Any, int, frozenset[int]]] = [(value, 0, frozenset())]
     while pending:
         node, depth, ancestors = pending.pop()
         if depth > REPORT_JSON_MAX_DEPTH:

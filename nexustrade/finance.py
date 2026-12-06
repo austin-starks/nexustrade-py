@@ -98,10 +98,21 @@ def _monetary_inputs(values: Mapping[str, Monetary]) -> tuple[dict[str, float], 
     """
     records = [value for value in values.values() if isinstance(value, Mapping)]
     if not records:
-        return {name: _finite(name, value) for name, value in values.items()}, None
+        scalars: dict[str, float] = {}
+        for name, value in values.items():
+            if isinstance(value, Mapping):
+                raise ValueError(f"{name}: expected scalar amount")
+            scalars[name] = _finite(name, value)
+        return scalars, None
     if len(records) != len(values):
         raise ValueError("Monetary record mode requires declared value/unit/scale for every operand; do not mix amounts with bare numbers")
-    aligned = align_amounts(values, unit=records[0].get("unit"), scale=1)
+    record_map: dict[str, Mapping[str, Any]] = {
+        name: value for name, value in values.items() if isinstance(value, Mapping)
+    }
+    unit = records[0].get("unit")
+    if not isinstance(unit, str) or not unit.strip():
+        raise ValueError("unit must be an explicit nonempty string")
+    aligned = align_amounts(record_map, unit=unit, scale=1)
     return aligned["values"], aligned
 
 
@@ -869,7 +880,7 @@ def operating_period_metrics(
         operating_profit_after_tax, average_capital
     )
     capital_charge = average_capital * _rate("cost_of_capital", cost_of_capital) * period_years
-    result = {
+    result: dict[str, Any] = {
         "nopat": operating_profit_after_tax,
         "change_in_operating_nwc": nwc_change,
         "fcff": fcff(
@@ -926,11 +937,11 @@ def fcff_valuation_case(
         raise ValueError("forecast_fcff must contain at least one period")
     if (perpetual_growth_rate is None) == (terminal_value is None):
         raise ValueError("supply exactly one of perpetual_growth_rate or terminal_value")
-    terminal = (
-        _finite("terminal_value", terminal_value)
-        if terminal_value is not None
-        else gordon_growth_terminal_value(values[-1], discount_rate, perpetual_growth_rate)
-    )
+    if terminal_value is not None:
+        terminal = _finite("terminal_value", terminal_value)
+    else:
+        assert perpetual_growth_rate is not None
+        terminal = gordon_growth_terminal_value(values[-1], discount_rate, perpetual_growth_rate)
     enterprise = enterprise_value_from_fcff(values, discount_rate, terminal,
                                           valuation_date=valuation_date,
                                           cash_flow_dates=cash_flow_dates)
@@ -941,7 +952,7 @@ def fcff_valuation_case(
         other_senior_claims,
     )
     per_share = per_share_value(equity, diluted_shares)
-    result = {
+    result: dict[str, Any] = {
         "terminal_value": terminal,
         "enterprise_value": enterprise,
         "equity_value": equity,
@@ -1208,8 +1219,14 @@ def period_flow(
     if basis is not None:
         if not isinstance(basis, Mapping):
             raise ValueError("basis must be an object")
+        measure = basis.get("measure")
+        origin = basis.get("origin")
+        if not isinstance(measure, str) or not measure.strip():
+            raise ValueError("measure must be an explicit nonempty string")
+        if not isinstance(origin, str):
+            raise ValueError(f"origin must be one of {', '.join(FLOW_ORIGINS)}")
         record["basis"] = flow_basis(
-            measure=basis.get("measure"), origin=basis.get("origin"),
+            measure=measure, origin=origin,
             adjustments=basis.get("adjustments", ()),
         )
     return record
@@ -1596,12 +1613,17 @@ def future_common_equity_return_case(
         if not isinstance(distribution, Mapping):
             raise ValueError(f"shareholder_distributions[{index}] must be a record")
         payment_date = distribution.get("date")
+        if not isinstance(payment_date, str):
+            raise ValueError(f"shareholder_distributions[{index}].date must be a YYYY-MM-DD calendar date")
         when = _calendar_date(f"shareholder_distributions[{index}].date", payment_date)
         if not start < when <= end:
             raise ValueError("shareholder distributions must occur after entry and by exit")
+        raw_per_share = distribution.get("per_share")
+        if isinstance(raw_per_share, bool) or not isinstance(raw_per_share, (int, float)):
+            raise ValueError(f"shareholder_distributions[{index}].per_share must be a finite number")
         amount = _finite(
             f"shareholder_distributions[{index}].per_share",
-            distribution.get("per_share"),
+            raw_per_share,
         )
         if amount < 0.0:
             raise ValueError("shareholder distributions must be non-negative")

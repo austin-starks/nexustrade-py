@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import random
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -49,6 +51,142 @@ _GATEWAY_FETCH_CONCURRENCY = _gateway_fetch_concurrency()
 _GATEWAY_FETCH_ATTEMPTS = 4
 _GATEWAY_RETRY_BASE_SEC = 0.5
 _GATEWAY_RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+# Keep in lockstep with client.py response and redirect limits.
+_MAX_GATEWAY_RESPONSE_BYTES = 16 * 1024 * 1024
+_MAX_GATEWAY_ERROR_BYTES = 64 * 1024
+_MAX_GATEWAY_REDIRECTS = 5
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+class _GatewayUnsafeRedirectError(RuntimeError):
+    """Raised when a gateway HTTP call receives an unsafe redirect."""
+
+
+class _GatewayResponseTooLargeError(RuntimeError):
+    """Raised when a gateway HTTP response exceeds the SDK size cap."""
+
+
+def _validate_gateway_base_url(base: str) -> str:
+    """Ensure gateway base URL uses HTTPS (or loopback HTTP) with no credentials."""
+    if "?" in base or "#" in base:
+        raise ValueError("OPENAI_BASE_URL must not contain a query or fragment.")
+    parsed = urllib.parse.urlsplit(base)
+    if not parsed.scheme or not parsed.hostname:
+        raise ValueError("OPENAI_BASE_URL must be an absolute URL.")
+    # Accessing parsed.port validates the port syntax/range immediately.
+    _ = parsed.port
+    scheme = parsed.scheme.lower()
+    is_loopback = parsed.hostname.lower() in {"localhost", "127.0.0.1", "::1"}
+    if scheme != "https" and not (scheme == "http" and is_loopback):
+        raise ValueError(
+            "OPENAI_BASE_URL must use HTTPS (HTTP is allowed only for loopback)."
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("OPENAI_BASE_URL must not contain credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("OPENAI_BASE_URL must not contain a query or fragment.")
+    return base.rstrip("/")
+
+
+def _gateway_origin(url: str) -> tuple[str, str, int | None]:
+    parsed = urllib.parse.urlsplit(url)
+    default_port = 443 if parsed.scheme.lower() == "https" else 80
+    return (
+        parsed.scheme.lower(),
+        (parsed.hostname or "").lower(),
+        parsed.port or default_port,
+    )
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse cross-origin redirects and non-GET redirects so Bearer never leaks."""
+
+    max_redirections = _MAX_GATEWAY_REDIRECTS
+
+    def redirect_request(
+        self,
+        request: urllib.request.Request,
+        file_pointer: Any,
+        code: int,
+        message: str,
+        headers: http.client.HTTPMessage,
+        new_url: str,
+    ) -> urllib.request.Request | None:
+        if _gateway_origin(request.full_url) != _gateway_origin(new_url):
+            raise _GatewayUnsafeRedirectError(
+                f"gateway refused cross-origin redirect (HTTP {code})"
+            )
+        if request.get_method() != "GET":
+            raise _GatewayUnsafeRedirectError(
+                f"gateway refused redirect on {request.get_method()} request (HTTP {code})"
+            )
+        return super().redirect_request(
+            request,
+            file_pointer,
+            code,
+            message,
+            headers,
+            new_url,
+        )
+
+
+def _gateway_urlopen(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+) -> Any:
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(request, timeout=timeout)
+    return urllib.request.build_opener(_SameOriginRedirectHandler()).open(
+        request,
+        timeout=timeout,
+    )
+
+
+def _read_gateway_bytes(
+    resp: Any,
+    max_bytes: int | None = None,
+) -> bytes:
+    limit = _MAX_GATEWAY_RESPONSE_BYTES if max_bytes is None else max_bytes
+    try:
+        raw = resp.read(limit + 1)
+    except TypeError:
+        raw = resp.read()
+    if len(raw) > limit:
+        raise _GatewayResponseTooLargeError(
+            f"gateway response exceeded the {limit}-byte limit"
+        )
+    return raw
+
+
+def _read_error_bytes(
+    exc: urllib.error.HTTPError,
+    max_bytes: int | None = None,
+) -> bytes:
+    limit = _MAX_GATEWAY_ERROR_BYTES if max_bytes is None else max_bytes
+    try:
+        return exc.read(limit)
+    except TypeError:
+        return exc.read()[:limit]
+
+
+def _atomic_write_json(path: str, payload: Any) -> None:
+    """Atomically write JSON via a sibling temp file and os.replace."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _sdk_api_enabled() -> bool:
@@ -158,23 +296,142 @@ def _recorded_fetch_url(row: dict[str, Any]) -> str | None:
     return None
 
 
+def _fetch_request_identity(spec: str | dict[str, Any]) -> dict[str, Any]:
+    if isinstance(spec, str):
+        return {
+            "url": spec.strip(),
+            "method": "GET",
+            "body": None,
+            "content_type": None,
+            "headers": None,
+            "source_receipt": None,
+        }
+    headers = spec.get("headers")
+    normalized_headers = (
+        dict(headers) if isinstance(headers, dict) and headers else None
+    )
+    content_type = spec.get("content_type") or spec.get("contentType")
+    source_receipt = spec.get("source_receipt") or spec.get("sourceReceipt")
+    return {
+        "url": _fetch_request_url(spec).strip(),
+        "method": str(spec.get("method") or "GET").upper(),
+        "body": spec.get("body"),
+        "content_type": (
+            content_type.strip()
+            if isinstance(content_type, str) and content_type.strip()
+            else None
+        ),
+        "headers": normalized_headers,
+        "source_receipt": (
+            source_receipt.strip()
+            if isinstance(source_receipt, str) and source_receipt.strip()
+            else None
+        ),
+    }
+
+
+def _recorded_fetch_identity(row: dict[str, Any]) -> dict[str, Any] | None:
+    req = row.get("request")
+    if isinstance(req, dict):
+        recorded_url = req.get("url") or _recorded_fetch_url(row)
+        if not isinstance(recorded_url, str) or not recorded_url.strip():
+            return None
+        headers = req.get("headers")
+        normalized_headers = (
+            dict(headers) if isinstance(headers, dict) and headers else None
+        )
+        content_type = req.get("content_type") or req.get("contentType")
+        source_receipt = req.get("source_receipt") or req.get("sourceReceipt")
+        return {
+            "url": recorded_url.strip(),
+            "method": str(req.get("method") or "GET").upper(),
+            "body": req.get("body"),
+            "content_type": (
+                content_type.strip()
+                if isinstance(content_type, str) and content_type.strip()
+                else None
+            ),
+            "headers": normalized_headers,
+            "source_receipt": (
+                source_receipt.strip()
+                if isinstance(source_receipt, str) and source_receipt.strip()
+                else None
+            ),
+        }
+    recorded_url = _recorded_fetch_url(row)
+    if recorded_url is None:
+        return None
+    headers = row.get("headers")
+    normalized_headers = (
+        dict(headers) if isinstance(headers, dict) and headers else None
+    )
+    content_type = row.get("content_type") or row.get("contentType")
+    source_receipt = row.get("source_receipt") or row.get("sourceReceipt")
+    return {
+        "url": recorded_url.strip(),
+        "method": str(row.get("method") or "GET").upper(),
+        "body": row.get("body"),
+        "content_type": (
+            content_type.strip()
+            if isinstance(content_type, str) and content_type.strip()
+            else None
+        ),
+        "headers": normalized_headers,
+        "source_receipt": (
+            source_receipt.strip()
+            if isinstance(source_receipt, str) and source_receipt.strip()
+            else None
+        ),
+    }
+
+
 def _assert_fetch_id_matches_request(
     request_id: str,
     spec: str | dict[str, Any],
     row: dict[str, Any],
 ) -> None:
-    requested_url = _fetch_request_url(spec).strip()
-    recorded_url = _recorded_fetch_url(row)
-    if recorded_url is None:
+    requested = _fetch_request_identity(spec)
+    recorded = _recorded_fetch_identity(row)
+    if recorded is None:
         raise ValueError(
             f"fetch id {request_id!r} already has a result whose request URL "
             "cannot be verified; use a new deterministic versioned id"
         )
-    if recorded_url.strip() != requested_url:
+    if recorded["url"] != requested["url"]:
         raise ValueError(
-            f"fetch id {request_id!r} is already bound to {recorded_url!r}, "
-            f"not {requested_url!r}; preserve the original specification or use "
+            f"fetch id {request_id!r} is already bound to {recorded['url']!r}, "
+            f"not {requested['url']!r}; preserve the original specification or use "
             "a new deterministic versioned id"
+        )
+    if recorded["method"] != requested["method"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to method "
+            f"{recorded['method']!r}, not {requested['method']!r}; preserve the "
+            "original specification or use a new deterministic versioned id"
+        )
+    if recorded["body"] != requested["body"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to a different request "
+            "body; preserve the original specification or use a new deterministic "
+            "versioned id"
+        )
+    if recorded["content_type"] != requested["content_type"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to a different "
+            "content_type; preserve the original specification or use a new "
+            "deterministic versioned id"
+        )
+    if recorded["headers"] != requested["headers"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to different request "
+            "headers; preserve the original specification or use a new "
+            "deterministic versioned id"
+        )
+    if recorded["source_receipt"] != requested["source_receipt"]:
+        raise ValueError(
+            f"fetch id {request_id!r} is already bound to a different "
+            "source_receipt; preserve the original specification or use a new "
+            "deterministic versioned id"
         )
 
 
@@ -476,7 +733,7 @@ def _record_host_result(row: dict[str, Any]) -> None:
 
 def _require_sandbox_gateway(capability: str = "host.fetch") -> tuple[str, str]:
     """Return compute-gateway credentials for a blocking public SDK call."""
-    base = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
+    base = os.environ.get("OPENAI_BASE_URL", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "")
     if not base or not api_key:
         raise RuntimeError(
@@ -484,7 +741,7 @@ def _require_sandbox_gateway(capability: str = "host.fetch") -> tuple[str, str]:
             "(OPENAI_BASE_URL and OPENAI_API_KEY). "
             "The JSONL broker is not its public blocking transport."
         )
-    return base, api_key
+    return _validate_gateway_base_url(base), api_key
 
 
 def _fetch_spec_url(spec: str | dict[str, Any]) -> str:
@@ -505,6 +762,7 @@ def _gateway_error_row(
         "ok": False,
         "error": error,
         "url": _fetch_spec_url(spec),
+        "request": _fetch_request_identity(spec),
     }
     if status is not None:
         row["status"] = status
@@ -517,7 +775,7 @@ def _gateway_retry_delay_sec(attempt: int) -> float:
 
 def _http_error_detail(exc: urllib.error.HTTPError) -> str:
     try:
-        body = exc.read().decode("utf-8", errors="replace").strip()
+        body = _read_error_bytes(exc).decode("utf-8", errors="replace").strip()
     except OSError:
         body = ""
     if not body:
@@ -535,9 +793,9 @@ def _gateway_fetch_one(
 ) -> dict[str, Any]:
     """Fetch one id through /host-fetch. Always returns a row; never None.
 
-    Transient gateway hop failures (429/502/timeout/socket) are retried here.
-    After retries the id is recorded as ok=False so a later call does not loop
-    forever, and siblings in the same batch are not discarded.
+    Transient gateway hop failures (429/502/timeout/socket/IncompleteRead) are
+    retried here. After retries the id is recorded as ok=False so a later call
+    does not loop forever, and siblings in the same batch are not discarded.
     """
     # queue_fetch takes snake_case; the route takes camelCase. Forwarding the
     # spec verbatim silently dropped source_receipt, so every documented POST
@@ -567,8 +825,9 @@ def _gateway_fetch_one(
         )
         _touch_host_activity()
         try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                row = json.loads(resp.read().decode("utf-8"))
+            with _gateway_urlopen(req, timeout=timeout_sec) as resp:
+                raw = _read_gateway_bytes(resp)
+            row = json.loads(raw.decode("utf-8"))
             _touch_host_activity()
         except urllib.error.HTTPError as exc:
             _touch_host_activity()
@@ -582,10 +841,26 @@ def _gateway_fetch_one(
                 time.sleep(_gateway_retry_delay_sec(attempt))
                 continue
             return _gateway_error_row(rid, spec, last_error, status=exc.code)
-        except urllib.error.URLError as exc:
+        except (_GatewayUnsafeRedirectError, _GatewayResponseTooLargeError) as exc:
+            _touch_host_activity()
+            return _gateway_error_row(rid, spec, str(exc))
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as exc:
             _touch_host_activity()
             reason = getattr(exc, "reason", exc)
             last_error = f"gateway transport: {reason}"
+            last_status = None
+            if attempt + 1 < _GATEWAY_FETCH_ATTEMPTS:
+                time.sleep(_gateway_retry_delay_sec(attempt))
+                continue
+            return _gateway_error_row(rid, spec, last_error)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            _touch_host_activity()
+            last_error = f"gateway returned invalid JSON: {exc}"
             last_status = None
             if attempt + 1 < _GATEWAY_FETCH_ATTEMPTS:
                 time.sleep(_gateway_retry_delay_sec(attempt))
@@ -600,6 +875,7 @@ def _gateway_fetch_one(
             return _gateway_error_row(rid, spec, last_error)
         row.setdefault("id", rid)
         row.setdefault("url", _fetch_spec_url(spec))
+        row["request"] = _fetch_request_identity(spec)
         return row
     return _gateway_error_row(rid, spec, last_error, status=last_status)
 
@@ -709,8 +985,9 @@ def run_sec(request: dict[str, Any], timeout_sec: int = 300) -> dict[str, Any]:
         )
         _touch_host_activity()
         try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                row = json.loads(resp.read().decode("utf-8"))
+            with _gateway_urlopen(req, timeout=timeout_sec) as resp:
+                raw = _read_gateway_bytes(resp)
+            row = json.loads(raw.decode("utf-8"))
             _touch_host_activity()
         except urllib.error.HTTPError as exc:
             _touch_host_activity()
@@ -722,9 +999,24 @@ def run_sec(request: dict[str, Any], timeout_sec: int = 300) -> dict[str, Any]:
                 time.sleep(_gateway_retry_delay_sec(attempt))
                 continue
             raise RuntimeError(last_error) from exc
-        except urllib.error.URLError as exc:
+        except (_GatewayUnsafeRedirectError, _GatewayResponseTooLargeError) as exc:
+            _touch_host_activity()
+            raise RuntimeError(str(exc)) from exc
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as exc:
             _touch_host_activity()
             last_error = f"gateway transport: {getattr(exc, 'reason', exc)}"
+            if attempt + 1 < _GATEWAY_FETCH_ATTEMPTS:
+                time.sleep(_gateway_retry_delay_sec(attempt))
+                continue
+            raise RuntimeError(last_error) from exc
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            _touch_host_activity()
+            last_error = f"gateway returned invalid SEC JSON: {exc}"
             if attempt + 1 < _GATEWAY_FETCH_ATTEMPTS:
                 time.sleep(_gateway_retry_delay_sec(attempt))
                 continue
@@ -944,8 +1236,7 @@ def _record_portfolio_job(expected_tool: str, data: dict[str, Any]) -> None:
         if isinstance(rec, dict) and isinstance(rec.get(key), str):
             by_id[rec[key]] = rec
     by_id[job_id] = {**by_id.get(job_id, {}), key: job_id, "status": data.get("status")}
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(list(by_id.values()), handle)
+    _atomic_write_json(path, list(by_id.values()))
 
 
 def _legacy_portfolio_job_result(
@@ -967,7 +1258,7 @@ def _legacy_portfolio_job_result(
     }
     return {
         id_field: operation_id,
-        "status": status_map.get(status, status),
+        "status": status_map.get(status, status) if isinstance(status, str) else status,
         **(
             {"error": operation["error"]}
             if isinstance(operation.get("error"), dict)
@@ -1090,6 +1381,36 @@ def _backtest_arg(
     return args.get(snake_case, args.get(camel_case))
 
 
+_SUPPORTED_BACKTEST_HANDLE_ARGS = frozenset(
+    {
+        "start_date",
+        "startDate",
+        "end_date",
+        "endDate",
+        "baseline_symbol",
+        "baselineSymbol",
+        "baseline_asset",
+        "baselineAsset",
+        "interval",
+        "initial_value",
+        "initialValue",
+        "fee_config",
+        "feeConfig",
+        "generate_events",
+        "generateEvents",
+        "dividend_policy",
+        "dividendPolicy",
+        "name",
+    }
+)
+_UNSUPPORTED_BACKTEST_FLAGS = (
+    "preview_only",
+    "previewOnly",
+    "force_new_run",
+    "forceNewRun",
+)
+
+
 def _normalize_backtest_spec(item: dict[str, Any]) -> dict[str, Any]:
     """Translate the canonical SDK ``backtest()`` handle into host-request fields.
 
@@ -1108,11 +1429,30 @@ def _normalize_backtest_spec(item: dict[str, Any]) -> dict[str, Any]:
         args = item.get("args") or {}
         if not isinstance(args, dict):
             raise ValueError("backtest() handle args must be an object")
+        unsupported = sorted(
+            key
+            for key, value in args.items()
+            if value is not None and key not in _SUPPORTED_BACKTEST_HANDLE_ARGS
+        )
+        if unsupported:
+            from nexustrade.client import UnsupportedBacktestOptionError
+
+            raise UnsupportedBacktestOptionError(
+                unsupported,
+                f"unsupported backtest option(s): {', '.join(unsupported)}; "
+                "refusing to launch a backtest with unforwarded options",
+            )
         portfolio = item.get("portfolio")
         baseline_asset = _backtest_arg(args, "baseline_asset", "baselineAsset")
+        dividend_policy = _backtest_arg(args, "dividend_policy", "dividendPolicy")
         return {
             # Present only when set, so specs without one hash as before.
             **({"baseline_asset": baseline_asset} if baseline_asset is not None else {}),
+            **(
+                {"dividend_policy": dividend_policy}
+                if dividend_policy is not None
+                else {}
+            ),
             "portfolio": portfolio,
             "start_date": _backtest_arg(args, "start_date", "startDate"),
             "end_date": _backtest_arg(args, "end_date", "endDate"),
@@ -1126,6 +1466,21 @@ def _normalize_backtest_spec(item: dict[str, Any]) -> dict[str, Any]:
             "name": args.get("name")
             or (portfolio.get("name") if isinstance(portfolio, dict) else None),
         }
+    unsupported_flat = [
+        key for key in _UNSUPPORTED_BACKTEST_FLAGS if item.get(key) is not None
+    ]
+    if unsupported_flat:
+        from nexustrade.client import UnsupportedBacktestOptionError
+
+        raise UnsupportedBacktestOptionError(
+            unsupported_flat,
+            f"unsupported backtest option(s): {', '.join(unsupported_flat)}; "
+            "refusing to launch a backtest with unforwarded options",
+        )
+    if "dividendPolicy" in item and "dividend_policy" not in item:
+        normalized_flat = dict(item)
+        normalized_flat["dividend_policy"] = normalized_flat.pop("dividendPolicy")
+        return normalized_flat
     return item
 
 
@@ -1144,6 +1499,13 @@ def _stable_backtest_id(spec: dict[str, Any]) -> str:
     # Added only when set, so specs without one keep their existing ids.
     if spec.get("baseline_asset") is not None:
         key["baseline_asset"] = spec["baseline_asset"]
+    dividend_policy = (
+        spec.get("dividend_policy")
+        if spec.get("dividend_policy") is not None
+        else spec.get("dividendPolicy")
+    )
+    if dividend_policy is not None:
+        key["dividend_policy"] = dividend_policy
     digest = hashlib.sha256(
         json.dumps(key, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:16]
@@ -1186,6 +1548,13 @@ def queue_backtest(request_id: str, spec: dict[str, Any]) -> None:
         req["initialValue"] = spec["initial_value"]
     if spec.get("fee_config") is not None:
         req["feeConfig"] = spec["fee_config"]
+    dividend_policy = (
+        spec.get("dividend_policy")
+        if spec.get("dividend_policy") is not None
+        else spec.get("dividendPolicy")
+    )
+    if dividend_policy is not None:
+        req["dividendPolicy"] = dividend_policy
     if spec.get("generate_events"):
         req["generateEvents"] = True
     _pending_requests.append(req)
@@ -1233,8 +1602,7 @@ def _record_ran_backtests(results: list[dict[str, Any]]) -> None:
     for rec in fresh:
         backtest_id = rec["backtestId"]
         by_id[backtest_id] = {**by_id.get(backtest_id, {}), **rec}
-    with open(BACKTESTS_RECORD_PATH, "w", encoding="utf-8") as handle:
-        json.dump(list(by_id.values()), handle)
+    _atomic_write_json(BACKTESTS_RECORD_PATH, list(by_id.values()))
 
 
 def submit_backtests(
@@ -1289,6 +1657,11 @@ def submit_backtests(
                     else {}
                 ),
                 **({"feeConfig": spec["fee_config"]} if spec.get("fee_config") is not None else {}),
+                **(
+                    {"dividendPolicy": spec["dividend_policy"]}
+                    if spec.get("dividend_policy") is not None
+                    else {}
+                ),
                 **({"generateEvents": True} if spec.get("generate_events") else {}),
             }
             for spec in unique_specs
@@ -1341,15 +1714,15 @@ def submit_backtests(
             raise SystemExit(0)
         return []
 
-    out: list[dict[str, Any]] = []
+    legacy_out: list[dict[str, Any]] = []
     for rid in ids:  # original order; duplicates resolve to the same result
         result = results[rid]
         if not result.get("ok"):
             raise RuntimeError(f"backtest failed: {result.get('error')}")
-        data = result.get("data")
-        out.append(data if isinstance(data, dict) else {})
-    _record_ran_backtests(out)
-    return out
+        raw_data = result.get("data")
+        legacy_out.append(raw_data if isinstance(raw_data, dict) else {})
+    _record_ran_backtests(legacy_out)
+    return legacy_out
 
 
 def submit_backtest(item: dict[str, Any], *, _exit: bool = True) -> dict[str, Any]:
@@ -1449,10 +1822,11 @@ def _gateway_search(
     held open for the full Discover Sources job. A 404 on POST means the server
     predates this route — fall back rather than fail during a rollout.
     """
-    base = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
+    base = os.environ.get("OPENAI_BASE_URL", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "")
     if not base or not api_key:
         return None
+    base = _validate_gateway_base_url(base)
     search_id = _stable_search_id(query, prefer_machine_readable)
     body = json.dumps(
         {
@@ -1476,17 +1850,17 @@ def _gateway_search(
     request_timeout_sec = 30
 
     def _read_json(resp: Any) -> dict[str, Any]:
-        payload = json.loads(resp.read().decode("utf-8"))
+        payload = json.loads(_read_gateway_bytes(resp).decode("utf-8"))
         if not isinstance(payload, dict):
             raise RuntimeError("gateway search returned non-object response")
         return payload
 
     def _error_detail(exc: urllib.error.HTTPError) -> str:
-        return exc.read().decode("utf-8", errors="replace")
+        return _read_error_bytes(exc).decode("utf-8", errors="replace")
 
     _touch_host_activity()
     try:
-        with urllib.request.urlopen(submit_req, timeout=request_timeout_sec) as resp:
+        with _gateway_urlopen(submit_req, timeout=request_timeout_sec) as resp:
             _touch_host_activity()
             if resp.status == 200:
                 return _read_json(resp)
@@ -1516,7 +1890,7 @@ def _gateway_search(
         )
         _touch_host_activity()
         try:
-            with urllib.request.urlopen(
+            with _gateway_urlopen(
                 poll_req, timeout=request_timeout_sec
             ) as poll_resp:
                 _touch_host_activity()
@@ -1532,7 +1906,7 @@ def _gateway_search(
             if exc.code == 404:
                 # Lost the claim (budget release / stale reclaim) — resubmit once.
                 _touch_host_activity()
-                with urllib.request.urlopen(
+                with _gateway_urlopen(
                     submit_req, timeout=request_timeout_sec
                 ) as retry_resp:
                     _touch_host_activity()
@@ -1541,7 +1915,7 @@ def _gateway_search(
                     if retry_resp.status != 202:
                         raise RuntimeError(
                             f"search({query!r}) resubmit HTTP {retry_resp.status}"
-                        )
+                        ) from exc
                 continue
             if exc.code == 502:
                 detail = _error_detail(exc)
@@ -1648,10 +2022,11 @@ def gateway_fetch_json(url: str, timeout_sec: int = 120) -> dict[str, Any]:
     Small JSON GET via the sandbox LLM gateway /fetch (SSRF-guarded).
     Use host.fetch for stored document bodies.
     """
-    base = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
+    base = os.environ.get("OPENAI_BASE_URL", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "")
     if not base or not api_key:
         raise RuntimeError("gateway_fetch_json requires OPENAI_BASE_URL and OPENAI_API_KEY")
+    base = _validate_gateway_base_url(base)
     body = json.dumps({"url": url}).encode("utf-8")
     req = urllib.request.Request(
         f"{base}/fetch",
@@ -1664,12 +2039,12 @@ def gateway_fetch_json(url: str, timeout_sec: int = 120) -> dict[str, Any]:
     )
     _touch_host_activity()
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        with _gateway_urlopen(req, timeout=timeout_sec) as resp:
+            payload = json.loads(_read_gateway_bytes(resp).decode("utf-8"))
         _touch_host_activity()
     except urllib.error.HTTPError as exc:
         _touch_host_activity()
-        detail = exc.read().decode("utf-8", errors="replace")
+        detail = _read_error_bytes(exc).decode("utf-8", errors="replace")
         raise RuntimeError(f"gateway fetch HTTP {exc.code}: {detail}") from exc
     if not isinstance(payload, dict):
         raise RuntimeError("gateway fetch returned non-object response")
@@ -1686,6 +2061,7 @@ _GATEWAY_CHAT_RETRY_BASE_SECONDS = 0.25
 _GATEWAY_CHAT_TRANSIENT_HTTP_STATUSES = {
     408,
     425,
+    429,
     500,
     502,
     503,
@@ -1713,11 +2089,11 @@ class GatewayChatTransportError(GatewayChatError):
 
 
 def _gateway_credentials() -> tuple[str, str]:
-    base = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
+    base = os.environ.get("OPENAI_BASE_URL", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "")
     if not base or not api_key:
         raise RuntimeError("gateway chat requires OPENAI_BASE_URL and OPENAI_API_KEY")
-    return base, api_key
+    return _validate_gateway_base_url(base), api_key
 
 
 def _default_gateway_model() -> str:
@@ -1853,11 +2229,22 @@ def _read_gateway_chat_stream(response: Any) -> dict[str, Any]:
             if isinstance(choice.get("finish_reason"), str):
                 finish_reason = choice["finish_reason"]
 
+    limit = _MAX_GATEWAY_RESPONSE_BYTES
+    total_bytes = 0
     while True:
-        line = response.readline()
+        remaining = limit - total_bytes + 1
+        try:
+            line = response.readline(remaining)
+        except TypeError:
+            line = response.readline()
         if not line:
             consume_event()
             break
+        total_bytes += len(line)
+        if total_bytes > limit:
+            raise _GatewayResponseTooLargeError(
+                f"gateway chat stream exceeded the {limit}-byte limit"
+            )
         _touch_host_activity()
         decoded = line.decode("utf-8", errors="replace").rstrip("\r\n")
         if not decoded:
@@ -1957,17 +2344,17 @@ def gateway_chat(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            with _gateway_urlopen(req, timeout=timeout_sec) as resp:
                 payload = (
                     _read_gateway_chat_stream(resp)
                     if stream
-                    else json.loads(resp.read().decode("utf-8"))
+                    else json.loads(_read_gateway_bytes(resp).decode("utf-8"))
                 )
             _touch_host_activity()
             break
         except urllib.error.HTTPError as exc:
             _touch_host_activity()
-            detail = exc.read().decode("utf-8", errors="replace")
+            detail = _read_error_bytes(exc).decode("utf-8", errors="replace")
             if (
                 exc.code not in _GATEWAY_CHAT_TRANSIENT_HTTP_STATUSES
                 or attempt + 1 == attempts
@@ -1978,7 +2365,12 @@ def gateway_chat(
                     else GatewayChatRequestError
                 )
                 raise error_type(f"gateway chat HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as exc:
             _touch_host_activity()
             if attempt + 1 == attempts:
                 raise GatewayChatTransportError(
@@ -2102,13 +2494,15 @@ def gateway_semantic_verify(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                response_payload = json.loads(resp.read().decode("utf-8"))
+            with _gateway_urlopen(req, timeout=timeout_sec) as resp:
+                response_payload = json.loads(
+                    _read_gateway_bytes(resp).decode("utf-8")
+                )
             _touch_host_activity()
             break
         except urllib.error.HTTPError as exc:
             _touch_host_activity()
-            detail = exc.read().decode("utf-8", errors="replace")
+            detail = _read_error_bytes(exc).decode("utf-8", errors="replace")
             if (
                 exc.code not in _GATEWAY_CHAT_TRANSIENT_HTTP_STATUSES
                 or attempt + 1 == _GATEWAY_CHAT_MAX_ATTEMPTS
@@ -2121,7 +2515,12 @@ def gateway_semantic_verify(
                 raise error_type(
                     f"gateway semantic verifier HTTP {exc.code}: {detail}"
                 ) from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as exc:
             _touch_host_activity()
             if attempt + 1 == _GATEWAY_CHAT_MAX_ATTEMPTS:
                 raise GatewayChatTransportError(

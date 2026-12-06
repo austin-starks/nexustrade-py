@@ -19,8 +19,10 @@ So the caller *is* the approver::
 
 from __future__ import annotations
 
+import threading
 import time
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Mapping
 
@@ -31,6 +33,7 @@ from nexustrade.client import (
     _MAX_POLL_INTERVAL_SECONDS,
     _NO_HTTP_STATUS,
     _POLL_BACKOFF_FACTOR,
+    _encode_path_segment,
 )
 
 _DEFAULT_EVENT_LIMIT = 50
@@ -72,12 +75,18 @@ class AgentRun:
     events: list[AgentEvent] = field(default_factory=list, repr=False)
     _cursor: str | None = field(default=None, repr=False)
     _seen: dict[str, str] = field(default_factory=dict, repr=False)
-    #: Advances only after a POST is acknowledged, so a retry of a call that
-    #: failed reuses its key and is deduped, while two different calls never
-    #: collide. Keying on ``len(events)`` did the latter wrong: two messages
-    #: sent without iterating between them shared a key and the second was
-    #: rejected as an idempotency conflict.
+    #: Per-handle nonce + locked sequence counter so concurrent calls and
+    #: ``attach_agent`` reattachments never collide on the same key. Callers
+    #: that want cross-retry dedupe can pass ``idempotency_key=...``.
+    _session_nonce: str = field(
+        default_factory=lambda: uuid.uuid4().hex[:16],
+        repr=False,
+    )
     _action_seq: int = field(default=0, repr=False)
+    _action_lock: threading.Lock = field(
+        default_factory=threading.Lock,
+        repr=False,
+    )
     #: Give up waiting on a blocked run after this long. The run keeps going.
     timeout_seconds: float = _DEFAULT_POLL_TIMEOUT_SECONDS
     poll_interval_seconds: float = _DEFAULT_POLL_INTERVAL_SECONDS
@@ -152,7 +161,7 @@ class AgentRun:
             )
 
     def _fetch(self) -> dict[str, Any]:
-        path = f"agents/{urllib.parse.quote(self.id, safe='')}/events"
+        path = f"agents/{_encode_path_segment(self.id)}/events"
         query: dict[str, str] = {"limit": str(self.event_limit)}
         if self._cursor:
             query["cursor"] = self._cursor
@@ -217,21 +226,25 @@ class AgentRun:
 
     # -- answering ---------------------------------------------------------
 
-    def approve(self) -> str:
+    def approve(self, *, idempotency_key: str | None = None) -> str:
         """Approve a pending plan or action. Needs the `trade` scope."""
-        return self._post("approve")
+        return self._post("approve", idempotency_key=idempotency_key)
 
-    def reject(self) -> str:
+    def reject(self, *, idempotency_key: str | None = None) -> str:
         """Reject a pending plan or action."""
-        return self._post("reject")
+        return self._post("reject", idempotency_key=idempotency_key)
 
-    def stop(self) -> str:
+    def stop(self, *, idempotency_key: str | None = None) -> str:
         """Stop the run."""
-        return self._post("stop")
+        return self._post("stop", idempotency_key=idempotency_key)
 
-    def say(self, content: str) -> str:
+    def say(self, content: str, *, idempotency_key: str | None = None) -> str:
         """Append a user message — a follow-up or a course correction."""
-        return self._post("messages", body={"content": content})
+        return self._post(
+            "messages",
+            body={"content": content},
+            idempotency_key=idempotency_key,
+        )
 
     def set_cursor(self, cursor: str | None) -> None:
         """Resume a run already in flight from a known cursor."""
@@ -244,14 +257,27 @@ class AgentRun:
         self.terminal = bool(response.get("terminal"))
         return self.status
 
-    def _post(self, action: str, body: Mapping[str, Any] | None = None) -> str:
+    def _post(
+        self,
+        action: str,
+        body: Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> str:
+        with self._action_lock:
+            seq = self._action_seq
+            self._action_seq += 1
+        key = (
+            idempotency_key
+            if idempotency_key is not None
+            else f"{self.id}:{action}:{self._session_nonce}:{seq}"
+        )
         response = self._client._transport.request(
             "POST",
-            f"agents/{urllib.parse.quote(self.id, safe='')}/{action}",
+            f"agents/{_encode_path_segment(self.id)}/{action}",
             body=body or {},
-            idempotency_key=f"{self.id}:{action}:{self._action_seq}",
+            idempotency_key=key,
         )
-        self._action_seq += 1
         agent = response.get("agent")
         if isinstance(agent, Mapping):
             self.status = str(agent.get("status") or self.status)
