@@ -1239,34 +1239,6 @@ def _record_portfolio_job(expected_tool: str, data: dict[str, Any]) -> None:
     _atomic_write_json(path, list(by_id.values()))
 
 
-def _legacy_portfolio_job_result(
-    operation: dict[str, Any],
-    id_field: str,
-) -> dict[str, Any]:
-    """Keep existing run_compute result shapes while using the generic API."""
-    result = operation.get("result")
-    if isinstance(result, dict):
-        return result
-    operation_id = operation.get("id")
-    status = operation.get("status")
-    status_map = {
-        "queued": "PENDING",
-        "running": "RUNNING",
-        "completed": "COMPLETE",
-        "failed": "ERROR",
-        "cancelled": "CANCELLED",
-    }
-    return {
-        id_field: operation_id,
-        "status": status_map.get(status, status) if isinstance(status, str) else status,
-        **(
-            {"error": operation["error"]}
-            if isinstance(operation.get("error"), dict)
-            else {}
-        ),
-    }
-
-
 def submit_optimization(
     item: dict[str, Any],
     *,
@@ -1275,11 +1247,10 @@ def submit_optimization(
     """Launch an ``optimization(...)`` SDK handle and return its async status."""
     if _sdk_api_enabled():
         handle = _normalize_portfolio_job_handle(item, "optimize_portfolio")
-        operation = _sdk_client().create_optimization(
+        return _sdk_client().create_optimization(
             handle,
             idempotency_key=_stable_portfolio_job_id(handle),
         )
-        return _legacy_portfolio_job_result(operation, "optimizationId")
     return _run_portfolio_job_handle(
         item,
         "optimize_portfolio",
@@ -1298,11 +1269,10 @@ def submit_walk_forward(
             item,
             "run_walk_forward_study",
         )
-        operation = _sdk_client().create_walk_forward(
+        return _sdk_client().create_walk_forward(
             handle,
             idempotency_key=_stable_portfolio_job_id(handle),
         )
-        return _legacy_portfolio_job_result(operation, "studyId")
     return _run_portfolio_job_handle(
         item,
         "run_walk_forward_study",
@@ -1344,8 +1314,7 @@ def poll_optimization(
 ) -> dict[str, Any]:
     """Owner-scoped optimization status/result read; never launches a new job."""
     if _sdk_api_enabled():
-        operation = _sdk_client().get_optimization(optimization_id)
-        return _legacy_portfolio_job_result(operation, "optimizationId")
+        return _sdk_client().get_optimization(optimization_id)
     return _poll_portfolio_job(
         "optimize_portfolio",
         optimization_id,
@@ -1362,8 +1331,7 @@ def poll_walk_forward(
 ) -> dict[str, Any]:
     """Owner-scoped walk-forward status/result read; never launches a new job."""
     if _sdk_api_enabled():
-        operation = _sdk_client().get_walk_forward(study_id)
-        return _legacy_portfolio_job_result(operation, "studyId")
+        return _sdk_client().get_walk_forward(study_id)
     return _poll_portfolio_job(
         "run_walk_forward_study",
         study_id,

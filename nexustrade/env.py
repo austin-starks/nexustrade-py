@@ -131,9 +131,8 @@ def load_dotenv_values(start: Path | None = None) -> dict[str, str]:
 class LazyDotenv:
     """Reads the ``.env`` at most once, and only if something actually needs it.
 
-    The file walk is skipped entirely when the environment already answers —
-    which is always the case inside ``run_compute``, where the platform injects
-    the variables. Constructing a client should not stat up to 32 directories
+    The file walk is skipped entirely when the environment already answers.
+    Constructing a client should not stat up to 32 directories
     to discover a file it was never going to consult.
     """
 
