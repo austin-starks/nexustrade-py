@@ -1469,7 +1469,7 @@ __all__.append("CommodityChannelIndex")
 
 def CompoundAnnualGrowthRate(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
     years: float,
 ) -> Indicator:
     """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded (percentage).
@@ -1479,7 +1479,7 @@ def CompoundAnnualGrowthRate(
     """
     d: Dict[str, Any] = {"type": "CompoundAnnualGrowthRate"}
     _set_asset(d, "targetAsset", asset)
-    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
+    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","expectedEpsFromHistory","epsSurpriseVsHistory","epsSurpriseVsHistoryPct","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
     d["years"] = years
     return Indicator(d)
 
@@ -1865,7 +1865,7 @@ __all__.append("Exponentiation")
 
 def Fundamental(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
 ) -> Indicator:
     """A financial metric from a company's statements or derived valuation ratios.
     asset: Ticker name (ex. SPY, BTC)
@@ -1873,7 +1873,7 @@ def Fundamental(
     """
     d: Dict[str, Any] = {"type": "Fundamental"}
     _set_asset(d, "targetAsset", asset)
-    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
+    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","expectedEpsFromHistory","epsSurpriseVsHistory","epsSurpriseVsHistoryPct","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
     return Indicator(d)
 
 __all__.append("Fundamental")
@@ -3750,7 +3750,7 @@ __all__.append("Value")
 
 def Volume(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"] = "volume",
+    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"] = "volume",
 ) -> Indicator:
     """Trading volume for the asset. It is the Fundamental indicator with its metric preset to Volume, on the same pipeline and data sources. Keep the metric at Volume: any other metric returns that fundamental metric instead of volume. Range: >= 0.
     asset: Ticker name (ex. SPY, BTC)
@@ -3758,7 +3758,7 @@ def Volume(
     """
     d: Dict[str, Any] = {"type": "Volume"}
     _set_asset(d, "targetAsset", asset)
-    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
+    d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","expectedEpsFromHistory","epsSurpriseVsHistory","epsSurpriseVsHistoryPct","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
     return Indicator(d)
 
 __all__.append("Volume")

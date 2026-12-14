@@ -139,9 +139,8 @@ class DisableSwitchTests(unittest.TestCase):
 
 class LazinessTests(unittest.TestCase):
     def test_does_not_touch_the_filesystem_when_the_environment_answers(self) -> None:
-        # run_compute always has both variables injected. Constructing a client
-        # there must not walk up to 32 directories looking for a file it will
-        # never consult.
+        # With both variables set, constructing a client must not walk up to 32
+        # directories looking for a file it will never consult.
         from nexustrade.env import LazyDotenv
 
         lazy = LazyDotenv()

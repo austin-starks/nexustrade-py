@@ -25,7 +25,7 @@ class StatefulControlsTests(unittest.TestCase):
         vendored=here.parent/"fixtures"/"conditional_capture.golden.json"
         golden=json.loads(vendored.read_text())
         if len(here.parents)>3:
-            monorepo=here.parents[3]/"app/src/model/indicators/testdata/conditional_capture.golden.json"
+            monorepo=here.parents[3]/"app/crates/nt-engine/src/model/indicators/testdata/conditional_capture.golden.json"
             if monorepo.is_file():
                 self.assertEqual(golden,json.loads(monorepo.read_text()))
         self.assertEqual(indicator.to_dict(),golden["secondCrossing"]["indicator"])

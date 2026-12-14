@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import unittest
 
-# `stats` is the optional [stats] extra; the base install must stay stdlib-only.
+# `stats` is the optional [stats] extra (numpy, pandas, scipy, statsmodels);
+# the base install stays stdlib-only and [documents] installs pandas without
+# statsmodels/scipy.
 try:
     import numpy as np
     import pandas as pd
+    import scipy  # noqa: F401
+    import statsmodels  # noqa: F401
 
     from nexustrade import stats
-except ImportError as error:  # pragma: no cover - exercised by the base install
+except ImportError as error:  # pragma: no cover - exercised without the [stats] extra
     raise unittest.SkipTest(
         f"nexustrade[stats] extra not installed: {error}"
     ) from error
