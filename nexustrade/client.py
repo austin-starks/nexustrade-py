@@ -345,6 +345,7 @@ class HttpTransport:
     base_url: str
     workspace_session: str | None = field(default=None, repr=False)
     timeout_seconds: float = 30.0
+    _use_default_archive_timeout: bool = field(default=False, repr=False)
     _workspace_session_lock: threading.Lock = field(
         default_factory=threading.Lock,
         init=False,
@@ -519,6 +520,10 @@ class HttpTransport:
             headers=headers,
             method=method,
         )
+        # The lake allows 90 seconds including queue wait. Respect explicit user timeouts.
+        archive = path == "hyperliquid/research" and body is not None and body.get("dataset") == "research"
+        if archive and self._use_default_archive_timeout:
+            return self._send(request, timeout=100.0)
         return self._send(request)
 
     def get_public_api(self, path: str) -> dict[str, Any]:
@@ -532,11 +537,13 @@ class HttpTransport:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return self._send(urllib.request.Request(url, headers=headers, method="GET"))
 
-    def _send(self, request: urllib.request.Request) -> dict[str, Any]:
+    def _send(
+        self, request: urllib.request.Request, *, timeout: float | None = None
+    ) -> dict[str, Any]:
         try:
             with _urlopen(
                 request,
-                timeout=self.timeout_seconds,
+                timeout=self.timeout_seconds if timeout is None else timeout,
             ) as response:
                 raw = response.read(_MAX_RESPONSE_BYTES + 1)
                 if len(raw) > _MAX_RESPONSE_BYTES:
@@ -1165,6 +1172,7 @@ class NexusTradeClient:
             resolved_key,
             resolved_url or DEFAULT_API_BASE_URL,
             workspace_session=workspace_session,
+            _use_default_archive_timeout=request_timeout_seconds is None,
             **(
                 {"timeout_seconds": request_timeout_seconds}
                 if request_timeout_seconds is not None
@@ -1492,6 +1500,55 @@ class NexusTradeClient:
             **self.get_custom_indicator(custom_indicator_id),
             "upload": upload,
         }
+
+    def research_hyperliquid(
+        self,
+        *,
+        dataset: Literal["tracked", "research"],
+        coin: str,
+        view: Literal["wallets", "fills", "behavior", "consensus"] | None = None,
+        wallet: str | None = None,
+        days: int | None = None,
+        limit: int | None = None,
+        through: int | None = None,
+        as_of: int | None = None,
+        manifest_sha256: str | None = None,
+        offset: int | None = None,
+    ) -> dict[str, Any]:
+        """Query tracked observations or a retrospective snapshot. Times are UTC epoch ms."""
+        fields = {
+            "dataset": dataset, "coin": coin, "view": view, "wallet": wallet,
+            "days": days, "limit": limit, "through": through, "asOf": as_of,
+            "manifestSha256": manifest_sha256, "offset": offset,
+        }
+        return self._transport.request(
+            "POST", "hyperliquid/research",
+            body={key: value for key, value in fields.items() if value is not None},
+        )
+
+    def create_hyperliquid_indicator(
+        self,
+        *,
+        name: str,
+        coin: str,
+        wallets: Sequence[str],
+        metric: Literal["longConsensus", "shortConsensus", "netFlow", "trades", "position", "realizedPnl"],
+        window_minutes: int,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Create managed Custom Data for wallets with continuous live coverage."""
+        if isinstance(wallets, str):
+            raise ValueError("Provide a sequence of wallet addresses.")
+        return self._custom_indicator(
+            self._transport.request(
+                "POST", "custom-indicators/hyperliquid",
+                body={
+                    "name": name, "coin": coin, "wallets": list(wallets),
+                    "metric": metric, "windowMinutes": window_minutes,
+                },
+                idempotency_key=idempotency_key,
+            )
+        )
 
     def list_custom_indicators(
         self,
