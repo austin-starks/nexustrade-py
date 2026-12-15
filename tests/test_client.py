@@ -1013,6 +1013,18 @@ class NexusTradeClientTests(unittest.TestCase):
 
 
 class HyperliquidTests(unittest.TestCase):
+    def test_pinned_ranking_page(self) -> None:
+        transport = FakeTransport([{"wallets": []}])
+        client = client_module.NexusTradeClient(transport=transport)
+        client.research_hyperliquid(
+            dataset="research", coin="BTC", through=86399999, view="wallets",
+            manifest_sha256="b" * 64, offset=50,
+        )
+        self.assertEqual(transport.calls[0]["body"], {
+            "dataset": "research", "coin": "BTC", "through": 86399999,
+            "view": "wallets", "manifestSha256": "b" * 64, "offset": 50,
+        })
+
     def test_archive_budget_respects_explicit_timeouts(self) -> None:
         for explicit, expected in ((None, 100.0), (30.0, 30.0), (7.0, 7.0)):
             client = client_module.NexusTradeClient(
