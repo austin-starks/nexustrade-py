@@ -907,8 +907,13 @@ results = client.research_hyperliquid(
 
 For historical wallet rankings, select `ranking` from `grossClosedPnl` (default),
 `netClosedPnl`, `fills`, `activeDays` or `volume`. Set `min_fills` and
-`min_active_days` to require minimum activity before sorting. Trading fees are deducted
-for `netClosedPnl` where available. Funding and open positions are excluded.
+`min_active_days` to require minimum activity before sorting.
+
+`netClosedPnl` subtracts USDC trading fees on every fill in the window, including
+opening trades, from gross closed P&L. It excludes funding and unrealized P&L.
+Net rankings omit wallets with missing fees or nonzero fees outside USDC.
+Other rankings retain those wallets and omit their `netClosedPnl` field.
+
 Use a window within one verified archive. Retain these filters when paging
 through rankings and omit them for individual wallet fills.
 
