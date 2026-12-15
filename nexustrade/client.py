@@ -1514,9 +1514,16 @@ class NexusTradeClient:
         as_of: int | None = None,
         manifest_sha256: str | None = None,
         offset: int | None = None,
+        ranking: Literal["grossClosedPnl", "netClosedPnl", "fills", "activeDays", "volume"] | None = None,
+        min_fills: int | None = None,
+        min_active_days: int | None = None,
     ) -> dict[str, Any]:
         """Query tracked observations or a retrospective snapshot. Times are UTC epoch ms."""
+        if any(value is not None for value in (ranking, min_fills, min_active_days)):
+            if dataset != "research" or view not in (None, "wallets") or wallet is not None:
+                raise ValueError("Ranking filters apply only to research wallet rankings")
         fields = {
+            "ranking": ranking, "minFills": min_fills, "minActiveDays": min_active_days,
             "dataset": dataset, "coin": coin, "view": view, "wallet": wallet,
             "days": days, "limit": limit, "through": through, "asOf": as_of,
             "manifestSha256": manifest_sha256, "offset": offset,

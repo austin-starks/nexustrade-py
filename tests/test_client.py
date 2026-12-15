@@ -1013,6 +1013,28 @@ class NexusTradeClientTests(unittest.TestCase):
 
 
 class HyperliquidTests(unittest.TestCase):
+    def test_ranking_filters_and_replay_separation(self) -> None:
+        transport = FakeTransport([{"wallets": []}])
+        client = client_module.NexusTradeClient(transport=transport)
+        client.research_hyperliquid(
+            dataset="research", coin="BTC", through=86399999999, days=90,
+            ranking="activeDays", min_fills=250, min_active_days=18,
+            offset=50, manifest_sha256="b" * 64,
+        )
+        self.assertEqual(transport.calls[0]["body"], {
+            "dataset": "research", "coin": "BTC", "through": 86399999999,
+            "days": 90, "ranking": "activeDays", "minFills": 250,
+            "minActiveDays": 18, "offset": 50, "manifestSha256": "b" * 64,
+        })
+        with self.assertRaises(ValueError):
+            client.research_hyperliquid(dataset="tracked", coin="BTC", min_fills=1)
+        with self.assertRaises(ValueError):
+            client.research_hyperliquid(
+                dataset="research", coin="BTC", through=86399999999,
+                wallet="0x" + "a" * 40, view="fills", ranking="volume",
+            )
+        self.assertEqual(len(transport.calls), 1)
+
     def test_pinned_ranking_page(self) -> None:
         transport = FakeTransport([{"wallets": []}])
         client = client_module.NexusTradeClient(transport=transport)
