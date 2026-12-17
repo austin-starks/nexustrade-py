@@ -636,8 +636,8 @@ client.list_brokerages()
 client.connect_brokerage("Alpaca")   # prints the URL, waits until connected
 ```
 
-`connect_brokerage` waits by default **only when stdout is a terminal**. In CI,
-cron, or `run_compute` it raises `brokerage_not_connected` immediately with the
+`connect_brokerage` waits by default **only when stdout is a terminal**. In CI or
+cron it raises `brokerage_not_connected` immediately with the
 URL in the message, rather than stalling for five minutes in front of nobody.
 Pass `wait=True` or `wait=False` to force either.
 
@@ -683,7 +683,7 @@ what any caller asks for, so this is a property of the system rather than a
 promise made by this method. At most 50 orders per request.
 
 Listing requires a `read` key; cancellation requires a `trade` key. Both
-require a registered account and are unavailable inside compute sandboxes.
+require a registered account.
 
 ```python
 page = client.list_orders(
