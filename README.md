@@ -1485,6 +1485,7 @@ except NexusTradeApiError as error:
 | 409    | `idempotency_in_progress`              | Same key, first call still running. Re-poll, do not resubmit |
 | 404    | `not_found`, `operation_not_found`     | Unknown or not yours                                         |
 | 429    | `rate_limit_exceeded`                  | Back off and retry                                           |
+| 429    | `queue_full`                           | 10 messages already wait for a busy agent run; retry later   |
 
 `status` is `0` when no HTTP status describes the failure: `transport_error`
 (never reached the API), `unsafe_redirect`, or an `invalid_response` envelope
