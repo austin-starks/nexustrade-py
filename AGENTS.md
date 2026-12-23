@@ -313,7 +313,7 @@ elif screen.needs_clarification:
     print(screen.clarification)
 ```
 
-Market data is available through this screener only.
+For Hyperliquid wallets use `research_hyperliquid` with an explicit dataset.
 </details>
 
 <details>
@@ -358,6 +358,7 @@ All failures raise `NexusTradeApiError` with a stable `.status`, `.code`, and
 | `idempotency_conflict` | Same key, different payload. Version the key. |
 | `idempotency_in_progress` | Same key, first call still running. Wait and re-read; never resubmit. |
 | `rate_limit_exceeded` | Back off and retry. |
+| `queue_full` | A busy agent run already holds 10 waiting messages. Retry once it reads them. |
 | `operation_timeout` | Job still running. Re-poll the same id; never resubmit. |
 
 `status == 0` means no HTTP status applies: the request never reached the API
@@ -380,9 +381,8 @@ the connected brokerage. `undeploy` is the same in reverse. Read
 `deploymentType` on the response to know which one you got, and treat any id
 you did not create in this session as possibly live.
 
-**Market data comes from the screener.** `nt.nl.screen_stocks("...")` answers a
-plain-language stock screen and returns the rows. It is the only market-data
-path in this SDK. `EMPTY` is an answer (every filter ran, nothing cleared them
+**Stock screens use the screener.** `nt.nl.screen_stocks("...")` answers a
+plain-language stock screen and returns the rows. Use `research_hyperliquid` for wallet activity. `EMPTY` is an answer (every filter ran, nothing cleared them
 all), and `CLARIFICATION` means the question was ambiguous: answer it rather
 than rephrasing blindly. Only `GENERATION_FAILED` is worth a retry. Screening
 spends LLM credits.

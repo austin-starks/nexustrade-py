@@ -1012,6 +1012,80 @@ class NexusTradeClientTests(unittest.TestCase):
             )
 
 
+class HyperliquidTests(unittest.TestCase):
+    def test_ranking_filters_and_replay_separation(self) -> None:
+        transport = FakeTransport([{"wallets": []}])
+        client = client_module.NexusTradeClient(transport=transport)
+        client.research_hyperliquid(
+            dataset="research", coin="BTC", through=86399999999, days=90,
+            ranking="activeDays", min_fills=250, min_active_days=18,
+            offset=50, manifest_sha256="b" * 64,
+        )
+        self.assertEqual(transport.calls[0]["body"], {
+            "dataset": "research", "coin": "BTC", "through": 86399999999,
+            "days": 90, "ranking": "activeDays", "minFills": 250,
+            "minActiveDays": 18, "offset": 50, "manifestSha256": "b" * 64,
+        })
+        with self.assertRaises(ValueError):
+            client.research_hyperliquid(dataset="tracked", coin="BTC", min_fills=1)
+        with self.assertRaises(ValueError):
+            client.research_hyperliquid(
+                dataset="research", coin="BTC", through=86399999999,
+                wallet="0x" + "a" * 40, view="fills", ranking="volume",
+            )
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_pinned_ranking_page(self) -> None:
+        transport = FakeTransport([{"wallets": []}])
+        client = client_module.NexusTradeClient(transport=transport)
+        client.research_hyperliquid(
+            dataset="research", coin="BTC", through=86399999, view="wallets",
+            manifest_sha256="b" * 64, offset=50,
+        )
+        self.assertEqual(transport.calls[0]["body"], {
+            "dataset": "research", "coin": "BTC", "through": 86399999,
+            "view": "wallets", "manifestSha256": "b" * 64, "offset": 50,
+        })
+
+    def test_archive_budget_respects_explicit_timeouts(self) -> None:
+        for explicit, expected in ((None, 100.0), (30.0, 30.0), (7.0, 7.0)):
+            client = client_module.NexusTradeClient(
+                api_key="nt-test", base_url="http://localhost", request_timeout_seconds=explicit,
+            )
+            with mock.patch.object(client_module, "_urlopen", side_effect=RuntimeError("stop")) as send:
+                with self.assertRaises(RuntimeError):
+                    client.research_hyperliquid(dataset="research", coin="BTC", through=86399999)
+                self.assertEqual(send.call_args.kwargs["timeout"], expected)
+                with self.assertRaises(RuntimeError):
+                    client.research_hyperliquid(dataset="tracked", coin="BTC")
+                self.assertEqual(send.call_args.kwargs["timeout"], explicit or 30.0)
+
+    def test_separate_clocks_and_idempotent_signal(self) -> None:
+        indicator = {"customIndicatorId": "ci-1"}
+        transport = FakeTransport([{"wallets": []}, {"fills": []}, {"indicator": indicator}])
+        client = client_module.NexusTradeClient(transport=transport)
+        wallet = "0x" + "a" * 40
+        client.research_hyperliquid(dataset="tracked", coin="BTC", as_of=1000)
+        client.research_hyperliquid(
+            dataset="research", coin="BTC", through=86399999, view="fills",
+            wallet=wallet, manifest_sha256="b" * 64, offset=0,
+        )
+        result = client.create_hyperliquid_indicator(
+            name="Flow", coin="BTC", wallets=[wallet], metric="netFlow",
+            window_minutes=10, idempotency_key="flow-1",
+        )
+        tracked, archive, create = transport.calls
+        self.assertEqual(tracked["body"], {"dataset": "tracked", "coin": "BTC", "asOf": 1000})
+        self.assertEqual(archive["path"], "hyperliquid/research")
+        self.assertEqual(archive["body"]["manifestSha256"], "b" * 64)
+        self.assertEqual(archive["body"]["offset"], 0)
+        self.assertNotIn("asOf", archive["body"])
+        self.assertEqual(create["path"], "custom-indicators/hyperliquid")
+        self.assertEqual(create["idempotency_key"], "flow-1")
+        self.assertEqual(create["body"]["windowMinutes"], 10)
+        self.assertEqual(result, indicator)
+
+
 class CustomIndicatorTests(unittest.TestCase):
     @staticmethod
     def _big_points(count: int) -> list[dict]:

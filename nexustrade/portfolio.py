@@ -857,7 +857,7 @@ def leg(
     min_days_to_expiration: int,
     max_days_to_expiration: int,
     distance: Union[float, "Indicator"],
-    distance_type: Literal["percent", "dollars", "delta", "strike"] = "percent",
+    distance_type: Literal["percent", "dollars", "delta", "strike", "nearestStrike"] = "percent",
     preference: str = "nearest",
     fallback_distance: Optional[float] = None,
     fallback_distance_type: Optional[Literal["percent", "dollars"]] = None,
@@ -1028,6 +1028,7 @@ def rebalance_option(
     limit: Optional[int] = None,
     total_budget: Optional[Dict[str, Any]] = None,
     per_name_allocation: Optional[Dict[str, Any]] = None,
+    max_per_underlying_percent: Optional[float] = None,
     sizing_mode: Optional[Literal["fixedPerName", "proportionalToWeight", "proportionalToWeightWholeContracts"]] = None,
     position_scope: Optional[str] = None,
     sleeves: Optional[Sequence[Dict[str, Any]]] = None,
@@ -1057,6 +1058,7 @@ def rebalance_option(
             ),
             "perNameAllocation": per_name_allocation,
             "sizingMode": sizing_mode,
+            "maxPerUnderlyingPercent": max_per_underlying_percent,
             "positionScope": position_scope,
             "sleeves": list(sleeves) if sleeves is not None else None,
             "allocationPolicy": allocation_policy,
@@ -1928,6 +1930,27 @@ def HighOfDay(
     return Indicator(d)
 
 __all__.append("HighOfDay")
+
+def HyperliquidConsensus(
+    asset: Union[str, Dict[str, Any], _Candidate],
+    measure: Literal["Roll7PosBreadth", "LongShare", "NetWallets", "ActiveTopWallets"] = "Roll7PosBreadth",
+    cohort_size: int = 100,
+    min_active_wallets: int = 1,
+) -> Indicator:
+    """Point-in-time Hyperliquid Top-K winner rolling 7-day held-position consensus for a cryptocurrency or xyz-covered U.S. equity (lake.hyperliquid_consensus_daily). Each completed UTC day T ranks wallets per venue (native hyperliquid crypto separately from xyz equities) strictly by prior trailing 30-day after-fee closed P&L over [T-30, T-1] (never requiring 1-day profitability, which mean-reverts), then measures the trailing 7-day held-position direction ([T-6, T]) of those Top-K winners on each coin. Every row becomes visible at effective_at = T + 2 UTC days (00:00 UTC) with zero lookahead, surviving daily archive publication and an extra day of execution lag. Designed for weekly cross-asset ranking inside DynamicRebalance across Crypto or xyz-covered U.S. stocks rather than single-asset daily timing. measure (default Roll7PosBreadth): Roll7PosBreadth is (long - short) / activeTopWallets from -1.0 to 1.0, LongShare is long / activeTopWallets from 0.0 to 1.0, NetWallets is long minus short active top winners, ActiveTopWallets is the count of Top-K winners holding a non-zero position over the trailing 7 days. cohortSize (default 100) must be 50 or 100. minActiveWallets (default 1, up to cohortSize) returns no value when fewer top wallets are active on that asset. Coverage begins on 2025-11-18 (first effective readings 2025-11-20); assets without a fresh reading within 7 UTC days have no value.
+    asset: Crypto or xyz-covered U.S. stock; pass CANDIDATE inside a DynamicRebalance pipeline.
+    measure: Roll7PosBreadth (-1 to 1, verified default), LongShare (0 to 1), NetWallets (long minus short), or ActiveTopWallets.
+    cohort_size: Top-K strictly prior trailing 30-day after-fee winner cohort (50 or 100).
+    min_active_wallets: Minimum active top wallets holding a rolling 7-day position on the asset (returns no value below this).
+    """
+    d: Dict[str, Any] = {"type": "HyperliquidConsensus"}
+    _set_asset(d, "targetAsset", asset)
+    d["measure"] = _enum(measure, ["Roll7PosBreadth","LongShare","NetWallets","ActiveTopWallets"], "measure")
+    d["cohortSize"] = cohort_size
+    d["minActiveWallets"] = min_active_wallets
+    return Indicator(d)
+
+__all__.append("HyperliquidConsensus")
 
 def IchimokuCloud(
     asset: Union[str, Dict[str, Any], _Candidate],
@@ -3240,6 +3263,18 @@ def OptionUnrealizedPnL(
     return Indicator(d)
 
 __all__.append("OptionUnrealizedPnL")
+
+def OrderLegStrike(
+    leg_index: float,
+) -> Indicator:
+    """Returns the strike chosen for another leg of the option order being opened. Use it as an option leg's strike distance to set one leg from another, for example a long put $5 below the short put, whatever strike the short put lands on. Leg Index is the leg's position in the order, starting at 0. It can only be used in an option leg's strike, and only with Plus, Minus, Multiply, Divide, Max, Min, Negative and Absolute Value. Range: 0 to ∞ (strike price in dollars).
+    leg_index: Which leg of this order to read. The first leg is 0.
+    """
+    d: Dict[str, Any] = {"type": "OrderLegStrike"}
+    d["legIndex"] = leg_index
+    return Indicator(d)
+
+__all__.append("OrderLegStrike")
 
 def ParabolicSar(
     asset: Union[str, Dict[str, Any], _Candidate],

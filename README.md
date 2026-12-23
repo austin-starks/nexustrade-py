@@ -889,6 +889,46 @@ Branch on `outcome`, not on status alone:
 sources first, which makes a wrong-table answer more likely. Screening spends
 LLM credits.
 
+## Hyperliquid wallet research
+
+Rank wallets by gross closed P&L for a completed UTC week on one perpetual market.
+Use a registered account with read scope. The built-in client allows 100 seconds for retrospective queries by default. An explicit request timeout overrides this.
+
+```python
+import datetime as dt
+
+client = NexusTradeClient.from_environment()
+end = dt.datetime(2026, 12, 14, tzinfo=dt.timezone.utc)
+results = client.research_hyperliquid(
+    dataset="research", coin="xyz:NVDA", days=7,
+    through=int(end.timestamp() * 1000) - 1, limit=5,
+)
+```
+
+For historical wallet rankings, select `ranking` from `grossClosedPnl` (default),
+`netClosedPnl`, `fills`, `activeDays` or `volume`. Set `min_fills` and
+`min_active_days` to require minimum activity before sorting.
+
+`netClosedPnl` subtracts USDC trading fees on every fill in the window, including
+opening trades, from gross closed P&L. It excludes funding and unrealized P&L.
+Net rankings omit wallets with missing fees or nonzero fees outside USDC.
+Other rankings retain those wallets and omit their `netClosedPnl` field.
+
+Use a window within one verified archive. Retain these filters when paging
+through rankings and omit them for individual wallet fills.
+
+Use `view="fills"` with a wallet from the result and set `manifest_sha256` to
+`provenance.manifestSha256` from the ranking. Keep the same dates and pin
+when paginating either wallet rankings or fills. Set `offset` to the number
+of rows already read. Historical results cannot establish leverage,
+net returns, or when a strategy could have known about a trade.
+
+For monitored wallets, use `dataset="tracked"` with an optional `as_of`
+in epoch milliseconds. Check `truncated` before interpreting a ranking.
+Creating a managed indicator requires write scope, a stable idempotency key
+and continuous live coverage for every selected wallet. Missing coverage
+returns a conflict. Creating an indicator never places orders.
+
 ## Congressional trades
 
 House and Senate stock disclosures (STOCK Act periodic transaction reports) are
@@ -1280,6 +1320,8 @@ is missing here, so this list cannot drift from the code.
 | Method                                                                           | Purpose                                            |
 | -------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `create_custom_indicator(spec, idempotency_key=…)`                               | Create a series, optionally seeded                 |
+| `research_hyperliquid(dataset=…, coin=…, …)` | Read tracked wallets or a retrospective snapshot |
+| `create_hyperliquid_indicator(name=…, coin=…, wallets=…, metric=…, window_minutes=…, idempotency_key=…)` | Create a managed wallet signal |
 | `list_custom_indicators(include_archived=…)`                                     | List owned series                                  |
 | `get_custom_indicator(id)`                                                       | Read one, with its point count and range           |
 | `append_custom_indicator_points(id, points, idempotency_key=…)`                  | Add points                                         |
@@ -1443,6 +1485,7 @@ except NexusTradeApiError as error:
 | 409    | `idempotency_in_progress`              | Same key, first call still running. Re-poll, do not resubmit |
 | 404    | `not_found`, `operation_not_found`     | Unknown or not yours                                         |
 | 429    | `rate_limit_exceeded`                  | Back off and retry                                           |
+| 429    | `queue_full`                           | 10 messages already wait for a busy agent run; retry later   |
 
 `status` is `0` when no HTTP status describes the failure: `transport_error`
 (never reached the API), `unsafe_redirect`, or an `invalid_response` envelope
@@ -1467,9 +1510,8 @@ takes. A custom `transport=` configures its own timeout, so passing both raises
 ## Scope
 
 Portfolio drafting, backtesting, optimization, walk-forward studies, and the
-natural-language stock screener, versioned under `/api/v1/nexustrade`. Market
-data is available only through the screener. Congressional trade disclosures
-are the exception: they are read from `/api/political-disclosures` (see
+natural-language stock screener, versioned under `/api/v1/nexustrade`. Use the screener for stock data
+and Hyperliquid research for wallet activity. Congressional disclosures come from `/api/political-disclosures` (see
 [Congressional trades](#congressional-trades)). The full surface requires a
 registered API key; anonymous workspaces are limited to portfolio
 authoring/forking, backtests, and programmatic agent/chat calls. Creating a live
