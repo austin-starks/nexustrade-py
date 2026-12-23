@@ -3264,6 +3264,18 @@ def OptionUnrealizedPnL(
 
 __all__.append("OptionUnrealizedPnL")
 
+def OrderLegStrike(
+    leg_index: float,
+) -> Indicator:
+    """Returns the strike chosen for another leg of the option order being opened. Use it as an option leg's strike distance to set one leg from another, for example a long put $5 below the short put, whatever strike the short put lands on. Leg Index is the leg's position in the order, starting at 0. It can only be used in an option leg's strike, and only with Plus, Minus, Multiply, Divide, Max, Min, Negative and Absolute Value. Range: 0 to ∞ (strike price in dollars).
+    leg_index: Which leg of this order to read. The first leg is 0.
+    """
+    d: Dict[str, Any] = {"type": "OrderLegStrike"}
+    d["legIndex"] = leg_index
+    return Indicator(d)
+
+__all__.append("OrderLegStrike")
+
 def ParabolicSar(
     asset: Union[str, Dict[str, Any], _Candidate],
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "Day",
