@@ -857,7 +857,7 @@ def leg(
     min_days_to_expiration: int,
     max_days_to_expiration: int,
     distance: Union[float, "Indicator"],
-    distance_type: Literal["percent", "dollars", "delta", "strike"] = "percent",
+    distance_type: Literal["percent", "dollars", "delta", "strike", "nearestStrike"] = "percent",
     preference: str = "nearest",
     fallback_distance: Optional[float] = None,
     fallback_distance_type: Optional[Literal["percent", "dollars"]] = None,
