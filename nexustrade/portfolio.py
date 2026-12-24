@@ -1354,7 +1354,7 @@ def AverageTrueRange(
     length: float = 14,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The average of True Range over a window. A smoothed measure of volatility used for position sizing and stop-losses. Range: >= 0.
+    """The average of True Range over a window. A smoothed measure of volatility used for position sizing and stop-losses. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3511,7 +3511,7 @@ def PriceMeanAbsoluteDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The mean absolute deviation of an asset's price over a window. Similar to standard deviation but less sensitive to outliers. Range: >= 0.
+    """The mean absolute deviation of an asset's price over a window. Similar to standard deviation but less sensitive to outliers. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3545,7 +3545,7 @@ def PriceStandardDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The standard deviation of an asset's closing price over a window. Measures price volatility. Range: >= 0.
+    """The standard deviation of an asset's closing price over a window. Measures price volatility. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. To rank or compare assets by volatility, use IndicatorStandardDeviation of a one-period PriceRateOfChange.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3765,7 +3765,7 @@ __all__.append("TrailingSum")
 def TrueRange(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The greatest of: current high minus low, |high − previous close|, or |low − previous close|. Measures single-period volatility. Range: >= 0.
+    """The greatest of: current high minus low, |high − previous close|, or |low − previous close|. Measures single-period volatility. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "TrueRange"}
