@@ -955,7 +955,11 @@ def open_option(
     without leverage; a backtest sells fewer when that option's volume is thin. A long
     put cannot be sized to the shares held: it opens the count its own allocation buys.
     An omitted allocation is 10% of buying power. Omit `against` for a covered call:
-    it selects a held long call, never stock.
+    it selects a held long call, never stock. The two calls are then held as one vertical,
+    calendar or diagonal position, whatever the builder says, so leave the spread type out
+    of rules about either call. OptionPositionCount still sees each call; every other position
+    indicator sees one position, long when it cost a net debit. Close either call alone with
+    a close_scope of "leg".
     """
     return _compact(
         {
@@ -1154,6 +1158,13 @@ def close_option(
     triggers: Optional[Sequence[Dict[str, Any]]] = None,
     quantity: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """Close option positions.
+
+    A close_scope of "spread" (default) closes every leg of a matching position together,
+    judged on the whole position's profit and its nearest expiration. "leg" closes only the legs the selectors match,
+    each judged on its own profit and expiration. Use "leg" to buy back a short call and
+    keep the long call it was sold against.
+    """
     return _compact(
         {
             "type": "CloseOption",
@@ -1735,8 +1746,8 @@ def DaysSinceOptionOrder(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
-    position_effect: Literal["open", "close"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
+    position_effect: Optional[Literal["open", "close"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
@@ -1755,8 +1766,10 @@ def DaysSinceOptionOrder(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
-    d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if position_effect is not None:
+        d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2655,8 +2668,8 @@ def MinutesSinceOptionOrder(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
-    position_effect: Literal["open", "close"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
+    position_effect: Optional[Literal["open", "close"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
@@ -2675,8 +2688,10 @@ def MinutesSinceOptionOrder(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
-    d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if position_effect is not None:
+        d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2903,7 +2918,7 @@ def OptionCollateral(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -2919,7 +2934,8 @@ def OptionCollateral(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2932,7 +2948,7 @@ def OptionDaysHeld(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
@@ -2950,7 +2966,8 @@ def OptionDaysHeld(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2964,7 +2981,7 @@ def OptionDaysToExpiration(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
@@ -2982,7 +2999,8 @@ def OptionDaysToExpiration(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3004,7 +3022,7 @@ def OptionPositionCount(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3020,7 +3038,8 @@ def OptionPositionCount(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3033,7 +3052,7 @@ def OptionPositionMaxDrawdown(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3049,7 +3068,8 @@ def OptionPositionMaxDrawdown(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3062,7 +3082,7 @@ def OptionPositionPercentChange(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3078,7 +3098,8 @@ def OptionPositionPercentChange(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3091,7 +3112,7 @@ def OptionPositionValue(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3107,7 +3128,8 @@ def OptionPositionValue(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3120,7 +3142,7 @@ def OptionRealizedPnL(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     lookback_days: Optional[float] = None,
 ) -> Indicator:
     """Returns the net realized P&L in dollars from CLOSED option positions matching the filter, long and short alike. Losing closes count as negative. Measures closes only and subtracts nothing for premium already spent. Lookback Days limits it to closes within that many days of the evaluation date; omit it for the whole life of the book. Range: -∞ to ∞ (dollars).
@@ -3134,7 +3156,8 @@ def OptionRealizedPnL(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if lookback_days is not None:
         d["lookbackDays"] = lookback_days
     return Indicator(d)
@@ -3161,7 +3184,7 @@ def OptionSpreadCount(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3177,7 +3200,8 @@ def OptionSpreadCount(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3190,7 +3214,7 @@ def OptionSpreadEntryPrice(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3206,7 +3230,8 @@ def OptionSpreadEntryPrice(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3219,7 +3244,7 @@ def OptionSpreadLegStrike(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     leg: Literal["short", "long"] = "short",
@@ -3239,7 +3264,8 @@ def OptionSpreadLegStrike(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3254,7 +3280,7 @@ def OptionUnrealizedPnL(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3270,7 +3296,8 @@ def OptionUnrealizedPnL(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
