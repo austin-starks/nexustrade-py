@@ -949,12 +949,13 @@ def open_option(
 ) -> Dict[str, Any]:
     """Open an options position.
 
-    A covered call on held stock is capped at one contract per 100 shares, rounded
-    down, counting only shares that no open short call already uses. To write calls
-    on every held share, allocate 100 "percent of portfolio" in a book without
-    leverage. No other option's contract count follows the shares held. An omitted
-    allocation is 10% of buying power. Omit `against` for a covered call: it
-    selects a held long call, never stock.
+    A covered call on held stock needs no cash and is capped at one contract per 100
+    shares, rounded down, counting only shares that no open short call already uses.
+    To write calls on every held share, allocate 100 "percent of portfolio" in a book
+    without leverage; a backtest sells fewer when that option's volume is thin. No
+    allocation sizes a long put, or any option bought on its own, to the shares held.
+    An omitted allocation is 10% of buying power. Omit `against` for a covered call:
+    it selects a held long call, never stock.
     """
     return _compact(
         {
