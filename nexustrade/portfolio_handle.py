@@ -21,12 +21,18 @@ __all__ = [
 ]
 
 
-class PortfolioIndustryFilter(TypedDict):
-    """Read-only industry eligibility snapshot returned by the API."""
-
+class _PortfolioIndustryFilterRequired(TypedDict):
     mode: Literal["ALL", "INCLUDE_ONLY"]
     match: Literal["ANY", "ALL"]
     industries: list[str]
+
+
+class PortfolioIndustryFilter(_PortfolioIndustryFilterRequired, total=False):
+    """Industry eligibility snapshot returned by the API."""
+
+    # CORE keeps only companies whose primary business is a selected industry.
+    # Absent means ANY.
+    exposure: Literal["ANY", "CORE"]
 
 
 class PortfolioStockEligibility(TypedDict):
