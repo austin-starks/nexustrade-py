@@ -953,7 +953,8 @@ def open_option(
     shares, rounded down, counting only shares that no open short call already uses.
     To write calls on every held share, allocate 100 "percent of portfolio" in a book
     without leverage; a backtest sells fewer when that option's volume is thin. No
-    allocation sizes a long put, or any option bought on its own, to the shares held.
+    other option can be sized to the shares held: a long put opens the count its own
+    allocation buys, so one put per 100 shares cannot be written.
     An omitted allocation is 10% of buying power. Omit `against` for a covered call:
     it selects a held long call, never stock.
     """
