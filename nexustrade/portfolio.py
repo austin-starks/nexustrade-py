@@ -1074,6 +1074,11 @@ def pnl_trigger(
     min_pnl_percent: Optional[float] = None,
     max_pnl_percent: Optional[float] = None,
 ) -> Dict[str, Any]:
+    """Close when P/L percent is >= min_pnl_percent OR <= max_pnl_percent.
+
+    A loss is negative: a stop at a 200% loss is max_pnl_percent=-200.
+    max_pnl_percent=200 closes every position that is not up more than 200%.
+    """
     return _compact(
         {
             "type": "pnl",
