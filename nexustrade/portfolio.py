@@ -3831,14 +3831,17 @@ __all__.append("Value")
 def Volume(
     asset: Union[str, Dict[str, Any], _Candidate],
     metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"] = "volume",
+    interval: Literal["Day", "Minute"] = "Day",
 ) -> Indicator:
-    """Trading volume for the asset. It is the Fundamental indicator with its metric preset to Volume, on the same pipeline and data sources. Keep the metric at Volume: any other metric returns that fundamental metric instead of volume. Range: >= 0.
+    """Shares traded in the asset. Interval Day (the default) counts the shares traded so far today: 0 at the open, growing through the session, the full day's total at the close. A strategy on daily bars reads the latest finished day's total. Interval Minute counts only the latest completed minute, has no value before the first minute closes, and makes the strategy run on minute bars. Keep the metric at Volume. Range: >= 0.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
+    interval: Day counts the shares traded so far today. Minute counts only the latest minute.
     """
     d: Dict[str, Any] = {"type": "Volume"}
     _set_asset(d, "targetAsset", asset)
     d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","expectedEpsFromHistory","epsSurpriseVsHistory","epsSurpriseVsHistoryPct","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
+    d["interval"] = _enum(interval, ["Day","Minute"], "interval")
     return Indicator(d)
 
 __all__.append("Volume")
