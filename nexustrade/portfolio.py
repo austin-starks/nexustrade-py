@@ -2062,7 +2062,7 @@ def IndicatorAtEntry(
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
     anchor: Literal["LatestFill", "HoldingEntry"] = "LatestFill",
 ) -> Indicator:
-    """The value an indicator held at a matching fill of the asset. The entry anchor chooses the fill: LatestFill (the default) follows the most recent matching fill; HoldingEntry preserves the original holding entry when shares are added. The captured level stays fixed instead of rolling forward. In the form, a candidate-bound condition may leave the asset empty and the surrounding action supplies it; SDK code always passes the asset, using CANDIDATE inside a rebalance pipeline.
+    """The value an indicator held at a matching fill of the asset. The entry anchor chooses the fill: LatestFill (the default) follows the most recent matching fill; HoldingEntry preserves the original holding entry when shares are added. With the Sell side, HoldingEntry also follows an open short. The captured level stays fixed instead of rolling forward. In the form, a candidate-bound condition may leave the asset empty and the surrounding action supplies it; SDK code always passes the asset, using CANDIDATE inside a rebalance pipeline.
     asset: Ticker name (ex. SPY, BTC)
     side: The side of the fill the value is anchored to
     order_status: Matches order events with this status
@@ -2096,8 +2096,8 @@ def IndicatorExponentialMovingAverage(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Computes the Exponential Moving Average of any other indicator. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time
+    """Computes the Exponential Moving Average of any other indicator. Over a ChartBar close, a window shorter than a day is the EMA of that chart's completed candles, one sample per candle. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorExponentialMovingAverage(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorExponentialMovingAverage"}
@@ -2113,7 +2113,7 @@ def IndicatorMaximum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling maximum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorMaximum(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMaximum"}
@@ -2129,7 +2129,7 @@ def IndicatorMeanAbsoluteDeviation(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the MAD of any indicator over a window. Less sensitive to outliers than standard deviation.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorMeanAbsoluteDeviation(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMeanAbsoluteDeviation"}
@@ -2145,7 +2145,7 @@ def IndicatorMinimum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling minimum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorMinimum(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMinimum"}
@@ -2161,7 +2161,7 @@ def IndicatorRateOfChange(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """The percentage change of any indicator over a window. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorRateOfChange(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorRateOfChange"}
@@ -2177,7 +2177,7 @@ def IndicatorSimpleMovingAverage(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the Simple Moving Average of any other indicator over a window. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorSimpleMovingAverage(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorSimpleMovingAverage"}
@@ -2193,7 +2193,7 @@ def IndicatorStandardDeviation(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the standard deviation of any indicator over a window.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is 12 * 10 minutes: IndicatorStandardDeviation(ChartBar(asset, 10, "close"), 120, "TradingMinute"). Without an interval the length is trading days. A window of a day or longer samples once a day instead of once per candle; for a longer simple average of candles use ChartBar(asset, 10, "sma", bars).
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorStandardDeviation"}
