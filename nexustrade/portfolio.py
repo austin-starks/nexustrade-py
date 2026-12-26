@@ -1500,7 +1500,7 @@ def CompoundAnnualGrowthRate(
     metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
     years: float,
 ) -> Indicator:
-    """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded (percentage).
+    """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded, in percent units: 10 means 10% growth per year.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     years: Floating point years value
@@ -1897,7 +1897,7 @@ def Fundamental(
     asset: Union[str, Dict[str, Any], _Candidate],
     metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
 ) -> Indicator:
-    """A financial metric from a company's statements or derived valuation ratios.
+    """A financial metric from a company's statements or derived valuation ratios. Range: Income statement and cash flow figures (revenue, profits, EBITDA, EPS, free cash flow) cover one fiscal quarter, so TrailingSum with length 4 gives a full year. For a company that only files annual reports they cover one year, and TrailingSum adds years. Balance sheet figures are the latest reported amounts. Ratios ending in TTM cover twelve months. dividendYield is a decimal: 0.03 means 3%.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     """
@@ -1911,7 +1911,7 @@ __all__.append("Fundamental")
 def GapPercentage(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The gap size expressed as a percentage of the previous close. Range: Unbounded (percentage).
+    """The gap size expressed as a percentage of the previous close. Range: Unbounded, in percent units: 3 means a 3% gap up and -3 means a 3% gap down.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "GapPercentage"}
@@ -2160,7 +2160,7 @@ def IndicatorRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The percentage change of any indicator over a window.
+    """The percentage change of any indicator over a window. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
@@ -2288,7 +2288,7 @@ def InstitutionalHoldings(
     window_days: float = 180,
     instrument: Literal["Equity", "Call", "Put"] = "Equity",
 ) -> Indicator:
-    """Institutional positions in the asset disclosed on SEC Form 13F. Naming a manager follows one institution; an empty manager reads every manager holding the asset (SDK code passes an empty string). Level metrics read the latest quarter whose filing became public on or before the evaluation date; change metrics compare it with the quarter before. Positions are never summed across quarters, and an amended filing replaces the original only from the moment the amendment became public. Range: Counts, shares, dollars or a top-5 share of holdings; 0 when no 13F naming the asset was public within the window.
+    """Institutional positions in the asset disclosed on SEC Form 13F. Naming a manager follows one institution; an empty manager reads every manager holding the asset (SDK code passes an empty string). Level metrics read the latest quarter whose filing became public on or before the evaluation date; change metrics compare it with the quarter before. Positions are never summed across quarters, and an amended filing replaces the original only from the moment the amendment became public. Range: Counts, shares or dollars; BookSharePercent is 0 to 100 and ConcentrationTop5 is a fraction from 0 to 1 (0.5 means 50%); 0 when no 13F naming the asset was public within the window.
     asset: Ticker name (ex. SPY, BTC)
     manager: Optional: a CIK such as 1067983, or part of a manager's name such as Renaissance Technologies. Leave empty for every manager. A CIK is exact; a name can match several firms
     metric: Managers holding, shares or value held, concentration, or the change since the previous quarter
@@ -2545,7 +2545,7 @@ def MaxDrawup(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The maximum trough-to-peak percentage increase over a window. Range: >= 0 (percentage).
+    """The maximum trough-to-peak percentage increase over a window. Range: >= 0, in percent units: 15 means a 15% rise.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3014,7 +3014,7 @@ def OptionDaysToExpiration(
 __all__.append("OptionDaysToExpiration")
 
 def OptionGrossExposurePercent() -> Indicator:
-    """Sum of absolute option leg marks divided by portfolio value (percent). Matches gross deployment audits. Unfiltered portfolio-wide only. Range: 0% to ∞.
+    """Sum of absolute option leg marks divided by portfolio value (percent). Matches gross deployment audits. Unfiltered portfolio-wide only. Range: >= 0, in percent units: 40 means 40% of portfolio value.
     """
     d: Dict[str, Any] = {"type": "OptionGrossExposurePercent"}
     return Indicator(d)
@@ -3059,7 +3059,7 @@ def OptionPositionMaxDrawdown(
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
-    """Peak-to-current drawdown of the aggregated P&L percentage across option spreads matching the filter. Stateful counterpart of the Option Position P&L% indicator (OptionPositionPercentChange): while that indicator returns the current P&L percentage, this one tracks the highest value observed and returns how far the position has fallen from that peak. Resets when no matching spreads remain so a fresh entry starts from a clean peak. Range: >= 0 (percentage points of P&L).
+    """Peak-to-current drawdown of the aggregated P&L percentage across option spreads matching the filter. Stateful counterpart of the Option Position P&L% indicator (OptionPositionPercentChange): while that indicator returns the current P&L percentage, this one tracks the highest value observed and returns how far the position has fallen from that peak. Resets when no matching spreads remain so a fresh entry starts from a clean peak. Range: >= 0, in percentage points of P&L: 25 means 25 points below the peak.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -3089,7 +3089,7 @@ def OptionPositionPercentChange(
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
-    """Returns the weighted average P&L percentage across option spreads matching the filter. Range: -100% to ∞.
+    """Returns the weighted average P&L percentage across option spreads matching the filter. Range: Unbounded, in percent units: 50 means up 50% and -50 means down 50%. Short options can fall below -100.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -3431,7 +3431,7 @@ __all__.append("PositionEntryPrice")
 def PositionMaxDrawdown(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The maximum percentage decline in the position's unrealized P&L from its peak. Aggregates the stock or crypto holding plus all option spreads on that underlying. Returns 0 at a new high water mark; rises as P&L falls below the peak, so it is never negative. Range: >= 0 (percentage points of P&L).
+    """The maximum percentage decline in the position's unrealized P&L from its peak. Aggregates the stock or crypto holding plus all option spreads on that underlying. Returns 0 at a new high water mark; rises as P&L falls below the peak, so it is never negative. Range: >= 0, in percentage points of P&L: 25 means 25 points below the peak.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMaxDrawdown"}
@@ -3443,7 +3443,7 @@ __all__.append("PositionMaxDrawdown")
 def PositionMaxDrawup(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The percentage increase of the asset's current market price from the lowest price observed by this indicator. Share purchases and sales do not change the calculation; it does not use position cost basis. Range: >= 0 (percentage).
+    """The percentage increase of the asset's current market price from the lowest price observed by this indicator. Share purchases and sales do not change the calculation; it does not use position cost basis. Range: >= 0, in percent units: 25 means 25% above the lowest price.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMaxDrawup"}
@@ -3479,7 +3479,7 @@ __all__.append("PositionPeakPrice")
 def PositionPercentChange(
     assets: Union[str, Sequence[Any]],
 ) -> Indicator:
-    """How much your position has gained or lost as a percentage since you opened it. Range: Unbounded (percentage).
+    """How much your position has gained or lost as a percentage since you opened it. Range: Unbounded, in percent units: 20 means up 20% and -20 means down 20%.
     assets: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionPercentChange"}
@@ -3558,7 +3558,7 @@ def PriceRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Measures the percentage change in price between the current price and the price N periods ago. Range: Unbounded (percentage).
+    """Measures the percentage change in price between the current price and the price N periods ago. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3782,7 +3782,7 @@ def TrailingSum(
     operand: Indicator,
     length: float = 4,
 ) -> Indicator:
-    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; source-backed inputs use their own observation identities. Length counts retained observations rather than every evaluation tick.
+    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N reported fiscal periods and has no value until N consecutive periods are public. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
     length: Length of the rolling window
     """
     d: Dict[str, Any] = {"type": "TrailingSum"}
@@ -3807,7 +3807,7 @@ __all__.append("TrueRange")
 def UnderlyingMaxDrawdown(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The current percentage decline of the asset's market price from the highest price observed by this indicator. Tracks the underlying price independently of position state. Range: 0 to 100 (percentage).
+    """The current percentage decline of the asset's market price from the highest price observed by this indicator. Tracks the underlying price independently of position state. Range: 0 to 100, in percent units: 20 means 20% below the highest price.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "UnderlyingMaxDrawdown"}
