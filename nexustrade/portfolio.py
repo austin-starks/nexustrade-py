@@ -438,6 +438,7 @@ def select_percentile(
     percentile: float,
     direction: Literal["Highest", "Lowest"] = "Highest",
 ) -> Dict[str, Any]:
+    """Keep `percentile` percent of the candidates from the `direction` end: 10 keeps the top 10%."""
     return {
         "type": "SelectPercentile",
         "metric": _indicator_dict(metric),
@@ -793,6 +794,7 @@ def screen_top(field: str, limit: int, direction: str = "Descending") -> dict[st
 
 
 def screen_percentile(field: str, percentile: float, direction: str = "Descending") -> dict[str, Any]:
+    """Keep `percentile` percent of the matching assets from the `direction` end: 10 keeps the top 10%."""
     return {"type": "Percentile", "field": field, "direction": direction, "percentile": percentile}
 
 
