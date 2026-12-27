@@ -1497,7 +1497,7 @@ __all__.append("CommodityChannelIndex")
 
 def CompoundAnnualGrowthRate(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str],
     years: float,
 ) -> Indicator:
     """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded, in percent units: 10 means 10% growth per year.
@@ -1895,7 +1895,7 @@ __all__.append("Exponentiation")
 
 def Fundamental(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str],
 ) -> Indicator:
     """A financial metric from a company's statements or derived valuation ratios. Range: Income statement and cash flow figures (revenue, profits, EBITDA, EPS, free cash flow) cover one fiscal quarter, so TrailingSum with length 4 gives a full year. For a company that only files annual reports they cover one year, and TrailingSum adds years. Balance sheet figures are the latest reported amounts. Ratios ending in TTM cover twelve months. dividendYield is a decimal: 0.03 means 3%.
     asset: Ticker name (ex. SPY, BTC)
@@ -3830,7 +3830,7 @@ __all__.append("Value")
 
 def Volume(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"] = "volume",
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str] = "volume",
     interval: Literal["Day", "Minute"] = "Day",
 ) -> Indicator:
     """Shares traded in the asset. Interval Day (the default) counts the shares traded so far today: 0 at the open, growing through the session, the full day's total at the close. A strategy on daily bars reads the latest finished day's total. Interval Minute counts only the latest completed minute, has no value before the first minute closes, and makes the strategy run on minute bars. Keep the metric at Volume. Range: >= 0.
