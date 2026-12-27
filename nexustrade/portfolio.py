@@ -1350,7 +1350,7 @@ def AverageDirectionalIndex(
 ) -> Indicator:
     """Wilder's ADX: trend strength on 0-100, with optional +DI and -DI trend-direction lines. ADX above ~25 is conventionally a strong trend. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     line: Which ADX-system line to evaluate
     """
@@ -1369,7 +1369,7 @@ def AverageTrueRange(
 ) -> Indicator:
     """The average of True Range over a window. A smoothed measure of volatility used for position sizing and stop-losses. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "AverageTrueRange"}
@@ -1399,9 +1399,9 @@ def BollingerBand(
 ) -> Indicator:
     """One Bollinger band, returned as a single number: the simple moving average of price plus the given number of standard deviations of price over the same window. A positive number gives the upper band, a negative number the lower band, and 0 the moving average itself. Range: Same scale as price.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    num_standard_deviations: How many standard deviations from the mean
+    num_standard_deviations: How many standard deviations from the mean. Default 1.
     """
     d: Dict[str, Any] = {"type": "BollingerBand"}
     _set_asset(d, "targetAsset", asset)
@@ -1440,7 +1440,7 @@ def ChaikinMoneyFlow(
 ) -> Indicator:
     """Money flow volume over money volume across N bars, bounded in -1 to +1. Sustained readings above +0.2 show institutional accumulation. Range: -1 to +1.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "ChaikinMoneyFlow"}
@@ -1460,10 +1460,10 @@ def ChartBar(
 ) -> Indicator:
     """Prices, the average close, or the end time of completed chart candles, built from contiguous minute data. Stock candles align to the regular trading session. Range: Same scale as price for open, high, low, close and sma; the endTime line returns the end time of the newest selected candle in Unix seconds.
     asset: Ticker name (ex. SPY, BTC)
-    bar_minutes: Completed candles: stocks divide the 390-minute regular session from 9:30 ET. Crypto divides the 1440-minute UTC day or uses 10080 for a Monday UTC week; legacy intraday sizes remain valid. Observation cadence must be Minute even for daily/weekly candles.
+    bar_minutes: Completed candles: stocks divide the 390-minute regular session from 9:30 ET. Crypto divides the 1440-minute UTC day or uses 10080 for a Monday UTC week; legacy intraday sizes remain valid. Observation cadence must be Minute even for daily/weekly candles. Default 5.
     line: open: oldest selected candle; close: newest; high/low: range; sma: mean candle closes.
-    bars: Number of chart candles, not elapsed minutes. SMA20 on five-minute candles: barMinutes=5, bars=20.
-    offset_bars: Skip this many latest completed candles. 1 selects the previous window.
+    bars: Number of chart candles, not elapsed minutes. SMA20 on five-minute candles: barMinutes=5, bars=20. Default 1.
+    offset_bars: Skip this many latest completed candles. 1 selects the previous window. Default 0.
     minute_policy: strict requires every minute. observed aggregates actual eligible-trade prints, skips empty candles, and publishes after the clock bucket closes. No synthetic prices; source coverage is a separate check.
     """
     d: Dict[str, Any] = {"type": "ChartBar"}
@@ -1485,9 +1485,9 @@ def CommodityChannelIndex(
 ) -> Indicator:
     """Deviation of the typical price from its moving average, scaled by mean deviation. Readings above +100 are overbought, below -100 oversold. Range: Unbounded (typically -300 to +300).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    constant: Divisor scaling the mean deviation
+    constant: Divisor scaling the mean deviation. Default 0.015.
     """
     d: Dict[str, Any] = {"type": "CommodityChannelIndex"}
     _set_asset(d, "targetAsset", asset)
@@ -1558,7 +1558,7 @@ def ConsecutiveTrue(
 ) -> Indicator:
     """Report whether the ordinary condition has stayed true for the elapsed window. This is elapsed time, not a count of checks.
     condition: Condition evaluated over the window.
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "ConsecutiveTrue"}
@@ -1575,7 +1575,7 @@ def Correlation(
 ) -> Indicator:
     """Rolling Pearson correlation (-1 to 1) of two indicators' period-over-period returns over N paired observations. When both read ChartBar candles of one size, an intraday window is time and each completed candle is one observation: 60 TradingMinute over 5-minute candles is 12. Flat or degenerate windows read no-signal instead of a fabricated number.
     operands: One list of exactly 2 sub-indicators.
-    length: Length of time
+    length: Length of time. Default 60.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "Correlation"}
@@ -1593,7 +1593,7 @@ def CountTrue(
 ) -> Indicator:
     """Count matching intervals inside a time lookback. The ordinary condition owns comparisons/events. countInterval contributes at most one match per interval; omitted means one unit of the lookback interval. TradingDay skips closed exchange dates.
     condition: Ordinary condition whose matching intervals are counted.
-    length: Lookback length.
+    length: Lookback length. Default 1.
     interval: Lookback time unit; TradingDay uses observed exchange sessions and TradingMinute (at most 1439) counts regular-session minutes across closed periods.
     count_interval: Count at most once per this interval. Omit for one unit of the lookback interval.
     """
@@ -1786,7 +1786,7 @@ def DaysSinceOrder(
     side: Literal["Buy", "Sell"],
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
 ) -> Indicator:
-    """The number of days since the most recent order matching the specified filters. Range: >= 0 (days), or a large number if no matching order exists.
+    """Elapsed calendar days since the most recent order matching the specified filters. Weekends and holidays count: 5 trading days is about 7. Range: >= 0 (days), or a large number if no matching order exists.
     assets: Ticker(s) whose orders are counted. One string or an array.
     side: Buy or Sell
     """
@@ -1799,7 +1799,7 @@ def DaysSinceOrder(
 __all__.append("DaysSinceOrder")
 
 def DaysSinceStrategyFired() -> Indicator:
-    """The number of days since the current strategy last produced an execution artifact. Counts same-strategy order rows, rebalance orders, and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
+    """Elapsed calendar days since the current strategy last produced an execution artifact. Weekends and holidays count: 5 trading days is about 7. Counts same-strategy order rows, rebalance orders, and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
     """
     d: Dict[str, Any] = {"type": "DaysSinceStrategyFired"}
     return Indicator(d)
@@ -1838,7 +1838,7 @@ def DonchianChannel(
 ) -> Indicator:
     """Highest high and lowest low over N bars with a midline. Breaks of either edge are breakout entries; the midline is the first pullback level. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     line: Which Donchian line to evaluate
     """
@@ -1886,7 +1886,7 @@ def Exponentiation(
     exponent: float = 2,
 ) -> Indicator:
     """Raises an indicator to a specified power.
-    exponent: The exponent to raise the value to
+    exponent: The exponent to raise the value to. Default 2.
     """
     d: Dict[str, Any] = {"type": "Exponentiation"}
     d["exponent"] = exponent
@@ -1970,8 +1970,8 @@ def HyperliquidConsensus(
     """Point-in-time Hyperliquid Top-K winner rolling 7-day held-position consensus for a cryptocurrency or xyz-covered U.S. equity (lake.hyperliquid_consensus_daily). Each completed UTC day T ranks wallets per venue (native hyperliquid crypto separately from xyz equities) strictly by prior trailing 30-day after-fee closed P&L over [T-30, T-1] (never requiring 1-day profitability, which mean-reverts), then measures the trailing 7-day held-position direction ([T-6, T]) of those Top-K winners on each coin. Every row becomes visible at effective_at = T + 2 UTC days (00:00 UTC) with zero lookahead, surviving daily archive publication and an extra day of execution lag. Designed for weekly cross-asset ranking inside DynamicRebalance across Crypto or xyz-covered U.S. stocks rather than single-asset daily timing. measure (default Roll7PosBreadth): Roll7PosBreadth is (long - short) / activeTopWallets from -1.0 to 1.0, LongShare is long / activeTopWallets from 0.0 to 1.0, NetWallets is long minus short active top winners, ActiveTopWallets is the count of Top-K winners holding a non-zero position over the trailing 7 days. cohortSize (default 100) must be 50 or 100. minActiveWallets (default 1, up to cohortSize) returns no value when fewer top wallets are active on that asset. Coverage begins on 2025-11-18 (first effective readings 2025-11-20); assets without a fresh reading within 7 UTC days have no value.
     asset: Crypto or xyz-covered U.S. stock; pass CANDIDATE inside a DynamicRebalance pipeline.
     measure: Roll7PosBreadth (-1 to 1, verified default), LongShare (0 to 1), NetWallets (long minus short), or ActiveTopWallets.
-    cohort_size: Top-K strictly prior trailing 30-day after-fee winner cohort (50 or 100).
-    min_active_wallets: Minimum active top wallets holding a rolling 7-day position on the asset (returns no value below this).
+    cohort_size: Top-K strictly prior trailing 30-day after-fee winner cohort (50 or 100). Default 100.
+    min_active_wallets: Minimum active top wallets holding a rolling 7-day position on the asset (returns no value below this). Default 1.
     """
     d: Dict[str, Any] = {"type": "HyperliquidConsensus"}
     _set_asset(d, "targetAsset", asset)
@@ -1991,9 +1991,9 @@ def IchimokuCloud(
 ) -> Indicator:
     """Five-line trend system: Tenkan and Kijun midpoints, Senkou A/B cloud bands, and the Chikou lagging line. Lines are evaluated unshifted. Price above the cloud with Tenkan above Kijun is the full bullish alignment. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 9.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    span_length: Senkou B lookback in bars (Kijun scales from conversion)
+    span_length: Senkou B lookback in bars (Kijun scales from conversion). Default 52.
     line: Which Ichimoku line to evaluate (unshifted)
     """
     d: Dict[str, Any] = {"type": "IchimokuCloud"}
@@ -2011,7 +2011,7 @@ def ImpliedVolatility(
 ) -> Indicator:
     """Constant-maturity at-the-money implied volatility for the underlying, built from the options chain (near-target-DTE expirations, |delta|≈0.50 call/put average, linearly interpolated). Units are annualized decimals (0.25 = 25%). Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: > 0 (annualized decimal).
     asset: Ticker name (ex. SPY, BTC)
-    dte: Target constant-maturity tenor in calendar days (e.g. 30)
+    dte: Target constant-maturity tenor in calendar days (e.g. 30). Default 30.
     """
     d: Dict[str, Any] = {"type": "ImpliedVolatility"}
     _set_asset(d, "targetAsset", asset)
@@ -2084,7 +2084,7 @@ def IndicatorAtMinutesAfterOpen(
     minutes_after_open: float = 30,
 ) -> Indicator:
     """Captures the first non-null evaluated indicator value at or after the configured number of minutes after market open. The captured value is then frozen until its next daily reset. A delayed evaluation can capture after the target minute.
-    minutes_after_open: The number of minutes after market open to capture the indicator value
+    minutes_after_open: The number of minutes after market open to capture the indicator value. Default 30.
     """
     d: Dict[str, Any] = {"type": "IndicatorAtMinutesAfterOpen"}
     d["minutesAfterOpen"] = minutes_after_open
@@ -2099,7 +2099,7 @@ def IndicatorExponentialMovingAverage(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the Exponential Moving Average of any other indicator. Over a ChartBar close, an intraday window takes each completed candle as one sample, and a TradingDay window takes one sample a day. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes, except in a window over ChartBar candles of one size; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorExponentialMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorExponentialMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorExponentialMovingAverage"}
@@ -2115,7 +2115,7 @@ def IndicatorMaximum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling maximum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMaximum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMaximum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMaximum"}
@@ -2131,7 +2131,7 @@ def IndicatorMeanAbsoluteDeviation(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the MAD of any indicator over a window. Less sensitive to outliers than standard deviation. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMeanAbsoluteDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMeanAbsoluteDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMeanAbsoluteDeviation"}
@@ -2147,7 +2147,7 @@ def IndicatorMinimum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling minimum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMinimum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMinimum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMinimum"}
@@ -2163,7 +2163,7 @@ def IndicatorRateOfChange(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """The percentage change of any indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorRateOfChange(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorRateOfChange(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorRateOfChange"}
@@ -2179,7 +2179,7 @@ def IndicatorSimpleMovingAverage(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the Simple Moving Average of any other indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes, except in a window over ChartBar candles of one size; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorSimpleMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorSimpleMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorSimpleMovingAverage"}
@@ -2195,7 +2195,7 @@ def IndicatorStandardDeviation(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Computes the standard deviation of any indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles.
-    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorStandardDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorStandardDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorStandardDeviation"}
@@ -2233,7 +2233,7 @@ def IndustryNewsSentiment(
     """News sentiment about an industry over its last lookbackDays daily news snapshots (default 1, the latest). industry is one of the canonical industry tags (the same list IsIndustry uses). Headlines come from the GDELT global news feed, and a fine-tuned model scores every headline that mentions the industry: whether it is really about the industry, and whether it is positive, neutral or negative news for it (a headline it calls neutral scores 0; others score from -1.0 to 1.0). Each trading day has one snapshot at 09:15 New York, and a headline counts toward the first session whose 09:15 cutoff is at or after the time GDELT published it. Backtests and live trading read the same rows. lookbackDays counts trading sessions whether or not the industry had news in them; a single session is noisy, and about 20 sessions is the usual window for a sentiment rule. Only headlines the model judges to be about the industry count, and copies of one story within 7 days count once per session. measure (default Mean): Mean is the average sentiment from -1.0 to 1.0, Median is the middle score (the average of the two middle scores for an even count), NetCount is positive minus negative headlines, ArticleCount is the number of qualifying headlines. Coverage begins on 2019-09-23: a window reaching earlier is measured over the sessions since then, and the backtest warns that it held less history than configured. Every measure has no value across sessions with no published snapshot, or when the latest snapshot due has not been published. Mean and Median also have no value when the window holds no qualifying headline; the counts are then 0. The value is the same for every asset: it takes no target asset. includeMemberCompanies (default false): also count headlines about the industry's member companies. A headline the model judges to be about a company (for example "SpaceX valuation hits a record") then counts toward every industry that company belongs to with core or material exposure in NexusTrade's industry classification, including companies not yet listed, by SEC CIK. A headline counts once per industry even when it names several member companies or also names the industry, scored by its industry score when it has one and otherwise by its score for the member company it is most about (ties to the numerically lowest SEC CIK); copies of one story count once per session across both kinds. Membership is the company's classification public when the headline appeared, or its first classification for headlines before that, so older history, and the history placed for a newly listed company, uses a membership that became known later. Default false reads exactly the headlines that name the industry.
     industry: Canonical industry tag whose news to read, as IsIndustry lists it. Legacy aliases are separate news series and are rejected, never mapped.
     measure: Median: middle score from -1 to 1 (the average of the two middle scores for an even count), with no value when no qualifying headline. Mean: average sentiment from -1 to 1, with no value when the window has no qualifying headline. NetCount: positive minus negative headlines. ArticleCount: qualifying headlines. Every measure has no value across missing snapshots or when the due snapshot is unpublished. Before coverage begins on 2019-09-23 the window holds the sessions available.
-    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest and about 20 is the usual window. The same value for every asset.
+    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest and about 20 is the usual window. The same value for every asset. Default 1.
     include_member_companies: Also count headlines about the industry's member companies, each headline once per industry. Default false reads only headlines that name the industry.
     """
     d: Dict[str, Any] = {"type": "IndustryNewsSentiment"}
@@ -2294,7 +2294,7 @@ def InstitutionalHoldings(
     asset: Ticker name (ex. SPY, BTC)
     manager: Optional: a CIK such as 1067983, or part of a manager's name such as Renaissance Technologies. Leave empty for every manager. A CIK is exact; a name can match several firms
     metric: Managers holding, shares or value held, concentration, or the change since the previous quarter
-    window_days: Read a disclosed period only if its filing became public within this many trailing days
+    window_days: Read a disclosed period only if its filing became public within this many trailing days. Default 180.
     instrument: Calls and puts require an exact manager CIK and its effective public book
     """
     d: Dict[str, Any] = {"type": "InstitutionalHoldings"}
@@ -2391,7 +2391,7 @@ def IVHVRatio(
 ) -> Indicator:
     """Constant-maturity ATM implied volatility divided by annualized close-to-close realized volatility (HV) over hvWindow trading days. Values > 1 mean options are pricing more vol than recently realized. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    hv_window: Trading days of log-return history for realized volatility
+    hv_window: Trading days of log-return history for realized volatility. Default 20.
     """
     d: Dict[str, Any] = {"type": "IVHVRatio"}
     _set_asset(d, "targetAsset", asset)
@@ -2407,7 +2407,7 @@ def IVPercentile(
 ) -> Indicator:
     """Percent of sessions in the lookback window whose constant-maturity ATM IV was strictly below today's (0–100). Distinct from IV Rank. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: 0–100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 252.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IVPercentile"}
@@ -2424,7 +2424,7 @@ def IVRank(
 ) -> Indicator:
     """Where today's constant-maturity ATM IV sits between the lookback window's high and low: (IV − IV_low) / (IV_high − IV_low) × 100. Distinct from IV Percentile. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: 0–100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 252.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IVRank"}
@@ -2443,9 +2443,9 @@ def KeltnerChannel(
 ) -> Indicator:
     """EMA midline with ATR bands above and below. Tighter than Bollinger in calm tape, so closes outside the bands mean stronger conviction moves. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    multiplier: How many ATRs from the EMA midline
+    multiplier: How many ATRs from the EMA midline. Default 2.
     line: Which Keltner line to evaluate
     """
     d: Dict[str, Any] = {"type": "KeltnerChannel"}
@@ -2492,7 +2492,7 @@ def Log(
     base: float = 10,
 ) -> Indicator:
     """Logarithm of an indicator with a specified base.
-    base: The base for the logarithm
+    base: The base for the logarithm. Default 10.
     """
     d: Dict[str, Any] = {"type": "Log"}
     d["base"] = base
@@ -2532,7 +2532,7 @@ def MaxDrawdown(
 ) -> Indicator:
     """The largest peak-to-trough percentage decline of the asset's price inside the window, reported as a positive number: 10 means a 10% fall from a high to a later low, and 0 means the price never fell below an earlier price in the window. Measures worst-case downside risk. Range: 0 to 100 (percent, never negative).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaxDrawdown"}
@@ -2549,7 +2549,7 @@ def MaxDrawup(
 ) -> Indicator:
     """The maximum trough-to-peak percentage increase over a window. Range: >= 0, in percent units: 15 means a 15% rise.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaxDrawup"}
@@ -2566,7 +2566,7 @@ def MaximumPrice(
 ) -> Indicator:
     """The highest of the asset's observed prices over a window, including the current one. Each observation is the price at that time (a completed day contributes its close, a completed minute its closing price), not an intrabar high. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaximumPrice"}
@@ -2595,7 +2595,7 @@ def MinimumPrice(
 ) -> Indicator:
     """The lowest of the asset's observed prices over a window, including the current one. Each observation is the price at that time (a completed day contributes its close, a completed minute its closing price), not an intrabar low. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MinimumPrice"}
@@ -2742,7 +2742,7 @@ def MoneyFlowIndex(
 ) -> Indicator:
     """Volume-weighted RSI: money flow direction over N bars on a 0-100 scale. Above 80 is overbought, below 20 oversold. Requires volume data. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MoneyFlowIndex"}
@@ -2770,9 +2770,9 @@ def MovingAverageConvergenceDivergence(
 ) -> Indicator:
     """MACD line (fast EMA minus slow EMA), its signal EMA, or the histogram (MACD minus signal). Classic trend/momentum indicator. Range: Positive or negative for all three lines, in price units: each is a difference of moving averages, not a price level.
     asset: Ticker name (ex. SPY, BTC)
-    fast_length: Period of the fast EMA
-    slow_length: Period of the slow EMA (must exceed the fast length)
-    signal_length: Period of the EMA applied to the MACD line
+    fast_length: Period of the fast EMA. Default 12.
+    slow_length: Period of the slow EMA (must exceed the fast length). Default 26.
+    signal_length: Period of the EMA applied to the MACD line. Default 9.
     interval: Bar interval the MACD is computed on
     line: Which MACD line to evaluate
     """
@@ -2874,7 +2874,7 @@ def NewsSentiment(
     """News sentiment about the asset over its last lookbackDays daily news snapshots (default 1, the latest). Headlines come from the GDELT global news feed, and a fine-tuned model scores every headline that names the company: whether it is really about the company, and whether it is positive, neutral or negative news for it (a headline it calls neutral scores 0; others score from -1.0 to 1.0). Each trading day has one snapshot at 09:15 New York, and a headline counts toward the first session whose 09:15 cutoff is at or after the time GDELT published it. Backtests and live trading read the same rows. lookbackDays counts trading sessions whether or not the asset had news in them; a single session is noisy, and about 20 sessions is the usual window for a sentiment rule. Only headlines the model judges to be about the company count, and copies of one story within 7 days count once per session. measure (default Mean): Mean is the average sentiment from -1.0 to 1.0, Median is the middle score (the average of the two middle scores for an even count), NetCount is positive minus negative headlines, ArticleCount is the number of qualifying headlines. Coverage begins on 2019-09-23: a window reaching earlier is measured over the sessions since then, and the backtest warns that it held less history than configured. Every measure has no value across sessions with no published snapshot, or when the latest snapshot due has not been published. Mean and Median also have no value when the window holds no qualifying headline; the counts are then 0. Headlines are matched to the issuer, so every listed share class reads the same news and META reads Facebook-era headlines.
     asset: Pass CANDIDATE in a dynamic rebalance pipeline.
     measure: Median: middle score from -1 to 1, with no value when no qualifying news. Mean: average sentiment from -1 to 1, with no value when the window has no qualifying news. NetCount: positive minus negative headlines. ArticleCount: qualifying headlines. Every measure has no value across missing snapshots or when the due snapshot is unpublished. Before coverage begins on 2019-09-23 the window holds the sessions available.
-    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest. A row is visible from the snapshot the lake assigned it, the same time in backtests and live trading.
+    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest. A row is visible from the snapshot the lake assigned it, the same time in backtests and live trading. Default 1.
     """
     d: Dict[str, Any] = {"type": "NewsSentiment"}
     _set_asset(d, "targetAsset", asset)
@@ -3332,8 +3332,8 @@ def ParabolicSar(
     """Trailing stop-and-reverse level that accelerates toward price as the trend extends. Price crossing the SAR flips the trend. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
     interval: Bar interval the SAR trails on
-    step: AF increment per new extreme
-    maximum: AF cap
+    step: AF increment per new extreme. Default 0.02.
+    maximum: AF cap. Default 0.2.
     """
     d: Dict[str, Any] = {"type": "ParabolicSar"}
     _set_asset(d, "targetAsset", asset)
@@ -3391,7 +3391,7 @@ def PoliticalTrades(
     asset: Pass CANDIDATE inside a rebalance pipeline to bind each stock.
     filer: Member full or last name. Pass an empty string for all members.
     metric: Amount-range aggregate, event count, distinct purchasing members, RemainingBuyAmount (surviving original purchase amounts; ignores window; unknown partial quantities retained), or Held: 1 while the member still holds the asset (latest public disclosure is a purchase or partial sale), ignoring the window.
-    window_days: Trailing calendar days measured from when each event became public.
+    window_days: Trailing calendar days measured from when each event became public. Default 90.
     amount_basis: Range endpoint used by amount metrics; LowerBound is conservative.
     instrument: Equity excludes confirmed option disclosures; Option selects them explicitly.
     chamber: Optional advanced cohort filter; named-member requests should normally use All.
@@ -3545,7 +3545,7 @@ def PriceMeanAbsoluteDeviation(
 ) -> Indicator:
     """The mean absolute deviation of an asset's price over a window. Similar to standard deviation but less sensitive to outliers. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceMeanAbsoluteDeviation"}
@@ -3562,7 +3562,7 @@ def PriceRateOfChange(
 ) -> Indicator:
     """Measures the percentage change in price between the current price and the price N periods ago. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceRateOfChange"}
@@ -3579,7 +3579,7 @@ def PriceStandardDeviation(
 ) -> Indicator:
     """The standard deviation of an asset's closing price over a window. Measures price volatility. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. To rank or compare assets by volatility, use IndicatorStandardDeviation of a one-period PriceRateOfChange.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceStandardDeviation"}
@@ -3610,7 +3610,7 @@ def RelativeStrengthIndex(
 ) -> Indicator:
     """Measures the speed and magnitude of recent price changes. Oscillates between 0 and 100. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "RelativeStrengthIndex"}
@@ -3629,7 +3629,7 @@ def RelativeVolume(
 ) -> Indicator:
     """Current bar volume divided by the average volume of the trailing N completed bars. 1.0 means the bar is trading exactly its recent pace. Range: >= 0 (ratio around 1.0).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "RelativeVolume"}
@@ -3646,7 +3646,7 @@ def SimpleMovingAverage(
 ) -> Indicator:
     """SMA/EMA window interval Day means elapsed calendar time, including closed exchange dates. TradingDay uses the exchange-session clock for exchange-traded assets and skips closed dates while preserving within-session time. For a conventional N-day stock moving average, author interval TradingDay unless the request explicitly specifies elapsed calendar days. An outer TradingDay lag does not change an inner Day average into an N-session average. Preserve an explicit calendar-day request as Day. Continuous-market daily windows use 24-hour Day intervals. A TradingDay window can still have a forming current reading: choose completed-session references separately when the signal requires confirmed closes. ChartBar periods and offsets already identify completed candles; preserve that clock instead of substituting a time-window average.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "SimpleMovingAverage"}
@@ -3679,10 +3679,10 @@ def Stochastic(
 ) -> Indicator:
     """Momentum oscillator comparing the close to the high-low range over N bars, with %K smoothing and a %D signal average. Readings above 80 are overbought, below 20 oversold. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    smooth_k: Moving-average length applied to raw %K
-    smooth_d: Moving-average length applied to smoothed %K
+    smooth_k: Moving-average length applied to raw %K. Default 3.
+    smooth_d: Moving-average length applied to smoothed %K. Default 3.
     line: Which stochastic line to evaluate
     """
     d: Dict[str, Any] = {"type": "Stochastic"}
@@ -3721,7 +3721,7 @@ def SumOrderAmount(
     """The total dollar amount across all matching orders within a window. Range: >= 0.
     side: Matches order events with this side (buy or sell)
     order_status: Matches order events with this status
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     assets: Ticker name (ex. SPY, BTC)
     """
@@ -3744,7 +3744,7 @@ def SumOrderQuantity(
     """The total number of shares across all matching orders within a window. Range: >= 0.
     side: Matches order events with this side (buy or sell)
     order_status: Matches order events with this status
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     assets: Ticker name (ex. SPY, BTC)
     """
@@ -3766,9 +3766,9 @@ def Supertrend(
 ) -> Indicator:
     """ATR trailing band that ratchets with the trend and flips sides on a close through it. The direction line reads +1 in an uptrend, -1 in a downtrend. Range: Price scale (value); +1 / -1 (direction).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 10.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    multiplier: How many ATRs from HL2
+    multiplier: How many ATRs from HL2. Default 3.
     line: Band value or trend direction (+1 up, -1 down)
     """
     d: Dict[str, Any] = {"type": "Supertrend"}
@@ -3785,7 +3785,7 @@ def TrailingSum(
     length: float = 4,
 ) -> Indicator:
     """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N reported fiscal periods and has no value until N consecutive periods are public. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
-    length: Length of the rolling window
+    length: Length of the rolling window. Default 4.
     """
     d: Dict[str, Any] = {"type": "TrailingSum"}
     d["length"] = length
@@ -3822,7 +3822,7 @@ def Value(
     value: float = 0,
 ) -> Indicator:
     """A fixed numeric value. Useful as one side of a comparison.
-    value: Constant value
+    value: Constant value. Default 0.
     """
     d: Dict[str, Any] = {"type": "Value"}
     d["value"] = value
@@ -3867,7 +3867,7 @@ def WilliamsR(
 ) -> Indicator:
     """Momentum oscillator placing the close within the high-low range over N bars, on a -100 to 0 scale. Above -20 is overbought, below -80 oversold. Range: -100 to 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "WilliamsR"}
