@@ -401,13 +401,13 @@ _CRYPTO_ALIASES = {
 
 
 def crypto_asset(symbol: str) -> Dict[str, Any]:
-    """Build a concrete cryptocurrency asset (BTC becomes BTC-USD)."""
-    ticker = symbol.strip().upper()
+    """Build a cryptocurrency asset. BTC becomes BTC-USD; AAVE-USDT stays a pair."""
+    ticker = symbol.strip().upper().replace("/", "-")
     if not ticker:
         raise ValueError("crypto_asset requires a symbol")
     normalized = _CRYPTO_ALIASES.get(
         ticker,
-        ticker if ticker.endswith("-USD") else f"{ticker}-USD",
+        ticker if "-" in ticker else f"{ticker}-USD",
     )
     return {
         "type": "Cryptocurrency",
@@ -1518,10 +1518,10 @@ def ConsecutiveDecrease(
     period: Literal["Year", "Quarter", "Month"],
     lookback: float,
 ) -> Indicator:
-    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveIncrease(Fundamental(AAPL, totalRevenue), Quarter, 8) (consecutive completed quarters of higher reported revenue for AAPL, up to 8).
+    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). N periods in a row is count >= N with lookback at least N; count > 0 is already true after one period. Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveDecrease(Fundamental(AAPL, totalRevenue), Quarter, 3) >= 3 (AAPL's reported revenue fell in each of the last 3 completed quarters).
     indicator: The inner indicator whose period closing values are compared. Pass CANDIDATE to its asset in a dynamic rebalance pipeline.
     period: Calendar period (America/New_York) whose closing values are compared.
-    lookback: Whole number of completed periods to count, 1 to 60; the streak is capped here.
+    lookback: Most completed periods to count, 1 to 60. It caps the streak and does not require it: all of the last 4 periods is lookback 4 and a result of at least 4.
     """
     d: Dict[str, Any] = {"type": "ConsecutiveDecrease"}
     d["period"] = _enum(period, ["Year","Quarter","Month"], "period")
@@ -1536,10 +1536,10 @@ def ConsecutiveIncrease(
     period: Literal["Year", "Quarter", "Month"],
     lookback: float,
 ) -> Indicator:
-    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveIncrease(Fundamental(AAPL, totalRevenue), Quarter, 8) (consecutive completed quarters of higher reported revenue for AAPL, up to 8).
+    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). N periods in a row is count >= N with lookback at least N; count > 0 is already true after one period. Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveDecrease(Fundamental(AAPL, totalRevenue), Quarter, 3) >= 3 (AAPL's reported revenue fell in each of the last 3 completed quarters).
     indicator: The inner indicator whose period closing values are compared. Pass CANDIDATE to its asset in a dynamic rebalance pipeline.
     period: Calendar period (America/New_York) whose closing values are compared.
-    lookback: Whole number of completed periods to count, 1 to 60; the streak is capped here.
+    lookback: Most completed periods to count, 1 to 60. It caps the streak and does not require it: all of the last 4 periods is lookback 4 and a result of at least 4.
     """
     d: Dict[str, Any] = {"type": "ConsecutiveIncrease"}
     d["period"] = _enum(period, ["Year","Quarter","Month"], "period")
@@ -3455,7 +3455,7 @@ __all__.append("PositionMaxDrawup")
 def PositionMinutesSinceHigh(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """Exchange trading minutes since the current holding's last new high. Closed-market minutes do not count. Added shares preserve the holding's observation path.
+    """Exchange trading minutes since the current holding's last new best price: a high for a long, a low for a short. Closed-market minutes do not count. Added shares preserve the holding's observation path.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMinutesSinceHigh"}
@@ -3467,7 +3467,7 @@ __all__.append("PositionMinutesSinceHigh")
 def PositionPeakPrice(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """Highest observed price since the current holding's original entry. Added shares preserve the peak path; closing resets it.
+    """Best observed price since the current holding's original entry: the highest for a long, the lowest for a short. Added shares preserve the peak path; closing resets it. It remembers a gain after the price falls back, so a stop that moves up once a gain is reached tests this for the gain and Price for the stop: +5% reached, then exit at +2% on a long is PositionPeakPrice(X) >= Multiply(PositionEntryPrice(X), 1.05) and Price(X) <= Multiply(PositionEntryPrice(X), 1.02).
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionPeakPrice"}
@@ -3479,7 +3479,7 @@ __all__.append("PositionPeakPrice")
 def PositionPercentChange(
     assets: Union[str, Sequence[Any]],
 ) -> Indicator:
-    """How much your position has gained or lost as a percentage since you opened it. Range: Unbounded, in percent units: 20 means up 20% and -20 means down 20%.
+    """How much your position is up or down now, as a percentage since you opened it. It does not remember an earlier gain; PositionPeakPrice does. Range: Unbounded, in percent units: 20 means up 20% and -20 means down 20%.
     assets: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionPercentChange"}
