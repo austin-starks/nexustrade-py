@@ -1132,6 +1132,8 @@ def greeks_trigger(**bounds: Optional[float]) -> Dict[str, Any]:
     mapping = {
         "min_spread_delta": "minSpreadDelta",
         "max_spread_delta": "maxSpreadDelta",
+        "min_delta_per_contract": "minDeltaPerContract",
+        "max_delta_per_contract": "maxDeltaPerContract",
         "min_iv": "minIv",
         "max_iv": "maxIv",
         "min_spread_theta": "minSpreadTheta",
