@@ -1401,7 +1401,7 @@ def BollingerBand(
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    num_standard_deviations: How many standard deviations from the mean. Default 1.
+    num_standard_deviations: Standard deviations from the mean: positive for the upper band, negative for the lower band (-2), 0 for the middle. Default 1.
     """
     d: Dict[str, Any] = {"type": "BollingerBand"}
     _set_asset(d, "targetAsset", asset)
@@ -1989,11 +1989,11 @@ def IchimokuCloud(
     span_length: float = 52,
     line: Literal["tenkan", "kijun", "senkouA", "senkouB", "chikou"] = "tenkan",
 ) -> Indicator:
-    """Five-line trend system: Tenkan and Kijun midpoints, Senkou A/B cloud bands, and the Chikou lagging line. Lines are evaluated unshifted. Price above the cloud with Tenkan above Kijun is the full bullish alignment. Range: Price scale.
+    """Five-line trend system: Tenkan and Kijun midpoints, Senkou A/B cloud bands, and the Chikou lagging line. The standard 9/26/52 setup is length 9 with span length 52; Kijun's 26 follows from length. Lines are evaluated unshifted, so the cloud a chart draws under today's price is each Senkou line 26 bars ago. Price above the cloud with Tenkan above Kijun is the full bullish alignment. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time. Default 9.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    span_length: Senkou B lookback in bars (Kijun scales from conversion). Default 52.
+    span_length: Senkou B lookback in bars, 52 in the standard setup. Not the Kijun length, which is 26/9 of the conversion length. Default 52.
     line: Which Ichimoku line to evaluate (unshifted)
     """
     d: Dict[str, Any] = {"type": "IchimokuCloud"}
@@ -3913,7 +3913,7 @@ def backtest(
     end_date: Backtest end date (ISO format, e.g. 2024-12-31). Minute allows up to 730 days of minute data from start_date, counting minute-indicator warmup; never split a longer span into yearly Minute jobs.
     baseline_symbol: Deprecated Stock benchmark shorthand for comparisonValue. Use baseline_asset with an explicit Stock or Cryptocurrency type; never provide both fields. When both fields are omitted, the single traded stock/option underlying is inferred, otherwise SPY. For single-name options use that underlying; compare multi-name books against a deliberately chosen benchmark.
     baseline_asset: Typed buy-and-hold benchmark for comparisonValue. Use {type:'Cryptocurrency',symbol:'BTC-USD',name:'BTC-USD'} for BTC or {type:'Stock',symbol:'SPY',name:'SPY'} for a stock/ETF. Symbol text never determines asset type. Omit baseline_symbol when using this field.
-    interval: Time interval: Day or Minute (default Day). Day uses fixed OHLC decision/fill snapshots and overrides the portfolio deployment frequency, openDelayMinutes, closeLeadMinutes and intervalSeconds. Use Minute when the authored intraday schedule matters. Minute is a daytrade tape. 730 days of minute data (selected range plus warmup) is the HARD CAP; 90 days is only the DEFAULT when you name no dates. Name the dates you actually want — certifying a candidate on a full year or two is a normal second backtest, not an escalation.
+    interval: Time interval: Day or Minute (default Day). Day decides near the open and near the close from fixed OHLC snapshots. A portfolio deployed as TradingDay or Constant that evaluates more than once a day always runs as Minute, whatever is passed here. Use Minute when the authored intraday schedule matters. Minute is a daytrade tape. 730 days of minute data (selected range plus warmup) is the HARD CAP; 90 days is only the DEFAULT when you name no dates. Name the dates you actually want — certifying a candidate on a full year or two is a normal second backtest, not an escalation.
     initial_value: Starting portfolio value (default 10000) Range 1..inf.
     generate_events: Generate detailed event data (signals, orders, audits) during backtest. Costs 5x research tokens for minute-level backtests. Events are retained for 3 days. Use query_backtest_events to explore them while retained.
     preview_only: Quote the estimated research-token cost of a fresh run without launching. Small daily stock backtests are free. Larger runs are priced by strategy, assets scanned, and calendar days including warm-up.
