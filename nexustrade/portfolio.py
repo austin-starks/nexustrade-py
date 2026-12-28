@@ -1573,7 +1573,7 @@ def Correlation(
     length: float = 60,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Rolling Pearson correlation (-1 to 1) of two indicators' period-over-period returns over N paired observations. When both read ChartBar candles of one size, an intraday window is time and each completed candle is one observation: 60 TradingMinute over 5-minute candles is 12. Flat or degenerate windows read no-signal instead of a fabricated number.
+    """Rolling Pearson correlation (-1 to 1) of two price series' returns over N paired observations, such as Price of a stock with Price of SPY. The period-over-period returns are taken here, so a PriceRateOfChange input would correlate the changes in returns, a different number. The first series' beta to the second is this times the first's standard deviation of returns over the second's. When both read ChartBar candles of one size, an intraday window is time and each completed candle is one observation: 60 TradingMinute over 5-minute candles is 12. Flat or degenerate windows read no-signal instead of a fabricated number.
     operands: One list of exactly 2 sub-indicators.
     length: Length of time. Default 60.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -1899,7 +1899,7 @@ def Fundamental(
     asset: Union[str, Dict[str, Any], _Candidate],
     metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str],
 ) -> Indicator:
-    """A financial metric from a company's statements or derived valuation ratios. Range: Income statement and cash flow figures (revenue, profits, EBITDA, EPS, free cash flow) cover one fiscal quarter, so TrailingSum with length 4 gives a full year. For a company that only files annual reports they cover one year, and TrailingSum adds years. Balance sheet figures are the latest reported amounts. Ratios ending in TTM cover twelve months. dividendYield is a decimal: 0.03 means 3%.
+    """A financial metric from a company's statements or derived valuation ratios. Range: Income statement and cash flow figures (revenue, profits, EBITDA, EPS, free cash flow) cover one fiscal quarter, so TrailingSum with length 4 gives a full year. For a company that only files annual reports the statement figures cover one year, and TrailingSum counts each as four quarters, so length 4 is a full year for every company. Balance sheet figures are the latest reported amounts. Ratios ending in TTM cover twelve months. dividendYield is a decimal: 0.03 means 3%.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     """
@@ -2162,7 +2162,7 @@ def IndicatorRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The percentage change of any indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
+    """The percentage change of any indicator from its value one window ago. There is no value until the indicator has a reading that old. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
     length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorRateOfChange(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
@@ -3560,7 +3560,7 @@ def PriceRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Measures the percentage change in price between the current price and the price N periods ago. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
+    """The percentage change between the current price and the price in force one window ago. When the market was closed that day, that is the last close before it. A stock with less history than the window has no value. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3784,7 +3784,7 @@ def TrailingSum(
     operand: Indicator,
     length: float = 4,
 ) -> Indicator:
-    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N reported fiscal periods and has no value until N consecutive periods are public. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
+    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N fiscal quarters and has no value until consecutive reports cover all N. An income statement or cash flow report for a full year counts as four quarters, so a company that only files annually needs N to be a multiple of 4. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
     length: Length of the rolling window. Default 4.
     """
     d: Dict[str, Any] = {"type": "TrailingSum"}
