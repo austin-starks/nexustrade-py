@@ -47,6 +47,7 @@ __all__: List[str] = [
     "screen_percentile",
     "watchlist_universe",
     "dynamic_rebalance",
+    "hold_percents",
     "mean_variance_allocation",
     "risk_parity_allocation",
     "maximum_diversification_allocation",
@@ -849,6 +850,36 @@ def dynamic_rebalance(
             "allocationPolicy": allocation_policy,
             "exposurePolicy": exposure_policy,
         }
+    )
+
+
+def hold_percents(targets: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Rebalance to stated percentages of the portfolio, at most 100 in total. What they leave stays in cash.
+
+    hold_percents([{"asset": a, "percent": 50}, {"asset": b, "percent": 30}]) holds 20% cash.
+    While an asset has no price, such as before it listed, the others split its share.
+    """
+    percents = [target["percent"] for target in targets]
+    total = sum(percents)
+    if abs(total - 100) < 1e-6:
+        total = 100
+    if not 0 < total <= 100 or any(not percent >= 0 for percent in percents):
+        raise ValueError(
+            "hold_percents takes percents of 0 or more that add up to more than 0 and at most 100. "
+            "Short positions need dynamic_rebalance with allow_shorts."
+        )
+    weights = [
+        Multiply(IsAsset(target["asset"], CANDIDATE), Value(target["percent"]))
+        for target in targets
+    ]
+    weight = weights[0]
+    for other in weights[1:]:
+        weight = Plus(weight, other)
+    return dynamic_rebalance(
+        universe("SPECIFIC_ASSETS", [target["asset"] for target in targets]),
+        [],
+        weight,
+        deployment_percent=Value(total),
     )
 
 
