@@ -857,7 +857,7 @@ def hold_percents(targets: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """Rebalance to stated percentages of the portfolio, at most 100 in total. What they leave stays in cash.
 
     hold_percents([{"asset": a, "percent": 50}, {"asset": b, "percent": 30}]) holds 20% cash.
-    While an asset has no price, such as before it listed, the others split its share.
+    An asset with no price, such as before it listed, leaves its share in cash.
     """
     percents = [target["percent"] for target in targets]
     total = sum(percents)
@@ -1832,7 +1832,7 @@ def DaysSinceOrder(
 __all__.append("DaysSinceOrder")
 
 def DaysSinceStrategyFired() -> Indicator:
-    """Elapsed calendar days since the current strategy last produced an execution artifact. Weekends and holidays count: 5 trading days is about 7. Counts same-strategy order rows, rebalance orders, and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
+    """Elapsed calendar days since the current strategy last produced an execution artifact. Weekends and holidays count: 5 trading days is about 7. Counts same-strategy order rows, rebalance orders (one shared with another rebalance that fired at the same time counts for both), and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
     """
     d: Dict[str, Any] = {"type": "DaysSinceStrategyFired"}
     return Indicator(d)
