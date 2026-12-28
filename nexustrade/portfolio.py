@@ -2023,8 +2023,8 @@ __all__.append("ImpliedVolatility")
 def Index(
     metric: Literal["VIX", "SPX", "NDX", "DJI", "RUT", "SKEW", "VVIX", "USDBROAD", "TNX"] = "VIX",
 ) -> Indicator:
-    """Daily level for a market index or benchmark (e.g. VIX, SPX) from hydrated index price data — not a tradable equity price. Range: Unbounded (index points).
-    metric: Ticker key matching hydrated index price data (add more in BigQuery + rehydrate as needed)
+    """Daily level of a market index or benchmark (e.g. VIX, SPX), not a tradable price. TNX is the 10-year Treasury yield times ten: 45 means 4.5%. Range: Unbounded (index points).
+    metric: The index to read. TNX is the 10-year Treasury yield times ten, so 45 means 4.5%. Divide it by 10 to compare it with a yield in percent
     """
     d: Dict[str, Any] = {"type": "Index"}
     d["metric"] = _enum(metric, ["VIX","SPX","NDX","DJI","RUT","SKEW","VVIX","USDBROAD","TNX"], "metric")
