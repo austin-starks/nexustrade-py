@@ -3608,7 +3608,7 @@ def RelativeStrengthIndex(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Measures the speed and magnitude of recent price changes. Oscillates between 0 and 100. Range: 0 to 100.
+    """Measures the speed and magnitude of recent price changes. Oscillates between 0 and 100. Range: 0 to 100. An intraday interval samples price every minute, so 14 * 15 TradingMinute is not RSI(14) on a 15-minute chart. Compose the chart version from ChartBar closes, with periods times candle minutes as the length. It smooths like RelativeStrengthIndex, by an exponential average rather than the Wilder average most charting sites use, so values differ a little from theirs: const spy = stockAsset("SPY"); const change = Minus(ChartBar(spy, 15, "close"), ChartBar(spy, 15, "close", 1, 1)); const gain = IndicatorExponentialMovingAverage(Max(change, Value(0)), 14 * 15, "TradingMinute"); const loss = IndicatorExponentialMovingAverage(Max(Minus(Value(0), change), Value(0)), 14 * 15, "TradingMinute"); const rsi = Multiply(Value(100), Divide(gain, Plus(gain, loss)));
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
