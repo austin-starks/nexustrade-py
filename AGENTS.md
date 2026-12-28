@@ -356,7 +356,8 @@ All failures raise `NexusTradeApiError` with a stable `.status`, `.code`, and
 | `insufficient_scope` | The key lacks the required scope. Do not retry. |
 | `invalid_portfolio` | The book is malformed — fix the builders, do not retry as-is. |
 | `idempotency_conflict` | Same key, different payload. Version the key. |
-| `idempotency_in_progress` | Same key, first call still running. Wait and re-read; never resubmit. |
+| `idempotency_in_progress` | Same key, first call still running or ended without a result. Check runs and orders; never resubmit. |
+| `order_receipt_unsaved` | Orders were placed or canceled, then the request failed. Check the orders; never resubmit. |
 | `rate_limit_exceeded` | Back off and retry. |
 | `queue_full` | A busy agent run already holds 10 waiting messages. Retry once it reads them. |
 | `operation_timeout` | Job still running. Re-poll the same id; never resubmit. |
