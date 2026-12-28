@@ -2162,7 +2162,7 @@ def IndicatorRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The percentage change of any indicator from its value one window ago. There is no value until the indicator has a reading that old. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
+    """The percentage change of any indicator over a window, measured from the oldest reading it has inside that window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
     length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorRateOfChange(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
@@ -3560,7 +3560,7 @@ def PriceRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The percentage change between the current price and the price in force one window ago. When the market was closed that day, that is the last close before it. A stock with less history than the window has no value. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
+    """The percentage change between the current price and the oldest price inside the window. A stock with less history than the window is measured from its first price, so a recent listing still has a value. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
     asset: Ticker name (ex. SPY, BTC)
     length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
@@ -3784,7 +3784,7 @@ def TrailingSum(
     operand: Indicator,
     length: float = 4,
 ) -> Indicator:
-    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N fiscal quarters and has no value until consecutive reports cover all N. An income statement or cash flow report for a full year counts as four quarters, so a company that only files annually needs N to be a multiple of 4. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
+    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N fiscal quarters. A company with fewer reports than that, such as a recent listing, sums the reports it has. An income statement or cash flow report for a full year counts as four quarters. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
     length: Length of the rolling window. Default 4.
     """
     d: Dict[str, Any] = {"type": "TrailingSum"}
