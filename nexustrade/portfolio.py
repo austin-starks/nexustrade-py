@@ -3868,7 +3868,7 @@ def Volume(
     metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str] = "volume",
     interval: Literal["Day", "Minute"] = "Day",
 ) -> Indicator:
-    """Shares traded in the asset. Interval Day (the default) counts the shares traded so far today: 0 at the open, growing through the session, the full day's total at the close. A strategy on daily bars reads the latest finished day's total. Interval Minute counts only the latest completed minute, has no value before the first minute closes, and makes the strategy run on minute bars. Keep the metric at Volume. Range: >= 0.
+    """Shares traded in a stock or ETF. A coin has no value here: read its volume with RelativeVolume or OnBalanceVolume. Interval Day (the default) counts the shares traded so far today: 0 at the open, growing through the session, the full day's total at the close. A strategy on daily bars reads the latest finished day's total. Interval Minute counts only the latest completed minute, has no value before the first minute closes, and makes the strategy run on minute bars. Keep the metric at Volume. Range: >= 0.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     interval: Day counts the shares traded so far today. Minute counts only the latest minute.
