@@ -1325,7 +1325,8 @@ def portfolio(
     """dividend_policy: "cash" (default when omitted) keeps dividends as cash;
     "reinvest" buys more of the paying stock on each pay date.
     policy takes only {"stockEligibility": {...}} (market-cap bounds,
-    industryFilter, missingMarketCapBehavior, shareClassBehavior). Automated
+    industryFilter, missingMarketCapBehavior, shareClassBehavior,
+    excludedTickers). Automated
     trading is never authored; only the owner enables it in the NexusTrade UI.
     """
     return Portfolio(

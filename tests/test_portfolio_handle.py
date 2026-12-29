@@ -80,6 +80,7 @@ class PortfolioHandleTests(unittest.TestCase):
                 },
                 "missingMarketCapBehavior": "EXCLUDE",
                 "shareClassBehavior": "ONE_PER_COMPANY",
+                "excludedTickers": ["CARM"],
                 "missingIndustryBehavior": "EXCLUDE_WHEN_FILTER_SET",
                 "appliesTo": "DYNAMIC_STOCK_UNIVERSES",
             },
@@ -115,6 +116,7 @@ class PortfolioHandleTests(unittest.TestCase):
                     },
                     "missingMarketCapBehavior": "EXCLUDE",
                     "shareClassBehavior": "ONE_PER_COMPANY",
+                    "excludedTickers": ["CARM"],
                 }
             },
         )

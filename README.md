@@ -592,8 +592,9 @@ by name is rejected.
 Stock eligibility is part of what you author. Pass
 `policy={"stockEligibility": {...}}` to `portfolio(...)`, or call
 `set_stock_eligibility(...)` on a portfolio, to set market-cap bounds, an
-industry filter, `missingMarketCapBehavior`, or `shareClassBehavior`. Omitted
-fields take the defaults. A GOOG/GOOGL pairs book needs `ALL_CLASSES`, because
+industry filter, `missingMarketCapBehavior`, `shareClassBehavior`, or
+`excludedTickers`, the tickers the portfolio never picks. Omitted fields take the
+defaults. A GOOG/GOOGL pairs book needs `ALL_CLASSES`, because
 the default keeps one share class per company:
 
 ```python

@@ -35,9 +35,7 @@ class PortfolioIndustryFilter(_PortfolioIndustryFilterRequired, total=False):
     exposure: Literal["ANY", "CORE"]
 
 
-class PortfolioStockEligibility(TypedDict):
-    """Dynamic stock and option-underlying eligibility rules."""
-
+class _PortfolioStockEligibilityRequired(TypedDict):
     minimumMarketCapUsd: int
     maximumMarketCapUsd: int | None
     industryFilter: PortfolioIndustryFilter
@@ -49,6 +47,13 @@ class PortfolioStockEligibility(TypedDict):
     shareClassBehavior: Literal["ONE_PER_COMPANY", "ALL_CLASSES"]
     missingIndustryBehavior: Literal["EXCLUDE_WHEN_FILTER_SET"]
     appliesTo: Literal["DYNAMIC_STOCK_UNIVERSES"]
+
+
+class PortfolioStockEligibility(_PortfolioStockEligibilityRequired, total=False):
+    """Dynamic stock and option-underlying eligibility rules."""
+
+    # Tickers no universe may select. Absent means none.
+    excludedTickers: list[str]
 
 
 class PortfolioAutomatedApproval(TypedDict):
@@ -76,6 +81,7 @@ _AUTHORED_ELIGIBILITY_KEYS = (
     "industryFilter",
     "missingMarketCapBehavior",
     "shareClassBehavior",
+    "excludedTickers",
 )
 
 
