@@ -1269,7 +1269,7 @@ def strategy(
     *,
     active: Optional[bool] = None,
     order_execution: Optional[Dict[str, Any]] = None,
-    pending_order_policy: Optional[Literal["Wait", "WaitForTarget", "CancelConflictingBuys"]] = None,
+    pending_order_policy: Optional[Literal["Wait", "WaitForTarget"]] = None,
 ) -> Dict[str, Any]:
     return _compact(
         {

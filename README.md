@@ -385,10 +385,9 @@ policy.
 
 ### Option selection and execution limits
 
-`strategy(..., pending_order_policy="CancelConflictingBuys")` enables backtest-only
-exit priority over conflicting pending buys. Omission preserves waiting. Paper
-and live deployment reject this opt-in because broker cancellation acknowledgements
-are not implemented. The setting also accepts explicit `"Wait"`.
+By default a strategy waits while the portfolio has any open order.
+`strategy(..., pending_order_policy="WaitForTarget")` makes a buy, sell, short or
+cover wait only for open orders on its own target asset. The setting also accepts explicit `"Wait"`.
 
 Builders describe drafts. Generation does not prove that the engine can execute
 every requested rule; the API validates complete portfolios and their conditions.
