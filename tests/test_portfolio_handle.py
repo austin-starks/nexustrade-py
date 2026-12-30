@@ -76,9 +76,11 @@ class PortfolioHandleTests(unittest.TestCase):
                     "mode": "INCLUDE_ONLY",
                     "match": "ALL",
                     "industries": ["artificialIntelligence", "biotechnology"],
+                    "exposure": "CORE",
                 },
                 "missingMarketCapBehavior": "EXCLUDE",
                 "shareClassBehavior": "ONE_PER_COMPANY",
+                "excludedTickers": ["CARM"],
                 "missingIndustryBehavior": "EXCLUDE_WHEN_FILTER_SET",
                 "appliesTo": "DYNAMIC_STOCK_UNIVERSES",
             },
@@ -110,9 +112,11 @@ class PortfolioHandleTests(unittest.TestCase):
                         "mode": "INCLUDE_ONLY",
                         "match": "ALL",
                         "industries": ["artificialIntelligence", "biotechnology"],
+                        "exposure": "CORE",
                     },
                     "missingMarketCapBehavior": "EXCLUDE",
                     "shareClassBehavior": "ONE_PER_COMPANY",
+                    "excludedTickers": ["CARM"],
                 }
             },
         )

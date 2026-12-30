@@ -385,10 +385,9 @@ policy.
 
 ### Option selection and execution limits
 
-`strategy(..., pending_order_policy="CancelConflictingBuys")` enables backtest-only
-exit priority over conflicting pending buys. Omission preserves waiting. Paper
-and live deployment reject this opt-in because broker cancellation acknowledgements
-are not implemented. The setting also accepts explicit `"Wait"`.
+By default a strategy waits while the portfolio has any open order.
+`strategy(..., pending_order_policy="WaitForTarget")` makes a buy, sell, short or
+cover wait only for open orders on its own target asset. The setting also accepts explicit `"Wait"`.
 
 Builders describe drafts. Generation does not prove that the engine can execute
 every requested rule; the API validates complete portfolios and their conditions.
@@ -592,8 +591,9 @@ by name is rejected.
 Stock eligibility is part of what you author. Pass
 `policy={"stockEligibility": {...}}` to `portfolio(...)`, or call
 `set_stock_eligibility(...)` on a portfolio, to set market-cap bounds, an
-industry filter, `missingMarketCapBehavior`, or `shareClassBehavior`. Omitted
-fields take the defaults. A GOOG/GOOGL pairs book needs `ALL_CLASSES`, because
+industry filter, `missingMarketCapBehavior`, `shareClassBehavior`, or
+`excludedTickers`, the tickers the portfolio never picks. Omitted fields take the
+defaults. A GOOG/GOOGL pairs book needs `ALL_CLASSES`, because
 the default keeps one share class per company:
 
 ```python
@@ -1482,7 +1482,8 @@ except NexusTradeApiError as error:
 | 400    | `invalid_request`, `invalid_portfolio` | Malformed input                                              |
 | 400    | `invalid_idempotency_key`              | Must match `[A-Za-z0-9._:-]{1,160}`                          |
 | 409    | `idempotency_conflict`                 | Key reused with a different payload                          |
-| 409    | `idempotency_in_progress`              | Same key, first call still running. Re-poll, do not resubmit |
+| 409    | `idempotency_in_progress`              | Same key, first call still running or ended without a result. Check runs and orders, do not resubmit |
+| 500    | `order_receipt_unsaved`                | Orders were placed or canceled, then the request failed. Check orders, do not resubmit |
 | 404    | `not_found`, `operation_not_found`     | Unknown or not yours                                         |
 | 429    | `rate_limit_exceeded`                  | Back off and retry                                           |
 | 429    | `queue_full`                           | 10 messages already wait for a busy agent run; retry later   |

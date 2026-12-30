@@ -47,6 +47,7 @@ __all__: List[str] = [
     "screen_percentile",
     "watchlist_universe",
     "dynamic_rebalance",
+    "hold_percents",
     "mean_variance_allocation",
     "risk_parity_allocation",
     "maximum_diversification_allocation",
@@ -401,13 +402,13 @@ _CRYPTO_ALIASES = {
 
 
 def crypto_asset(symbol: str) -> Dict[str, Any]:
-    """Build a concrete cryptocurrency asset (BTC becomes BTC-USD)."""
-    ticker = symbol.strip().upper()
+    """Build a cryptocurrency asset. BTC becomes BTC-USD; AAVE-USDT stays a pair."""
+    ticker = symbol.strip().upper().replace("/", "-")
     if not ticker:
         raise ValueError("crypto_asset requires a symbol")
     normalized = _CRYPTO_ALIASES.get(
         ticker,
-        ticker if ticker.endswith("-USD") else f"{ticker}-USD",
+        ticker if "-" in ticker else f"{ticker}-USD",
     )
     return {
         "type": "Cryptocurrency",
@@ -438,6 +439,7 @@ def select_percentile(
     percentile: float,
     direction: Literal["Highest", "Lowest"] = "Highest",
 ) -> Dict[str, Any]:
+    """Keep `percentile` percent of the candidates from the `direction` end: 10 keeps the top 10%."""
     return {
         "type": "SelectPercentile",
         "metric": _indicator_dict(metric),
@@ -793,6 +795,7 @@ def screen_top(field: str, limit: int, direction: str = "Descending") -> dict[st
 
 
 def screen_percentile(field: str, percentile: float, direction: str = "Descending") -> dict[str, Any]:
+    """Keep `percentile` percent of the matching assets from the `direction` end: 10 keeps the top 10%."""
     return {"type": "Percentile", "field": field, "direction": direction, "percentile": percentile}
 
 
@@ -847,6 +850,36 @@ def dynamic_rebalance(
             "allocationPolicy": allocation_policy,
             "exposurePolicy": exposure_policy,
         }
+    )
+
+
+def hold_percents(targets: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Rebalance to stated percentages of the portfolio, at most 100 in total. What they leave stays in cash.
+
+    hold_percents([{"asset": a, "percent": 50}, {"asset": b, "percent": 30}]) holds 20% cash.
+    An asset with no price, such as before it listed, leaves its share in cash.
+    """
+    percents = [target["percent"] for target in targets]
+    total = sum(percents)
+    if abs(total - 100) < 1e-6:
+        total = 100
+    if not 0 < total <= 100 or any(not percent >= 0 for percent in percents):
+        raise ValueError(
+            "hold_percents takes percents of 0 or more that add up to more than 0 and at most 100. "
+            "Short positions need dynamic_rebalance with allow_shorts."
+        )
+    weights = [
+        Multiply(IsAsset(target["asset"], CANDIDATE), Value(target["percent"]))
+        for target in targets
+    ]
+    weight = weights[0]
+    for other in weights[1:]:
+        weight = Plus(weight, other)
+    return dynamic_rebalance(
+        universe("SPECIFIC_ASSETS", [target["asset"] for target in targets]),
+        [],
+        weight,
+        deployment_percent=Value(total),
     )
 
 
@@ -947,6 +980,20 @@ def open_option(
     allocation: Optional[Dict[str, Any]] = None,
     against: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """Open an options position.
+
+    A covered call on held stock needs no cash and is capped at one contract per 100
+    shares, rounded down, counting only shares that no open short call already uses.
+    To write calls on every held share, allocate 100 "percent of portfolio" in a book
+    without leverage; a backtest sells fewer when that option's volume is thin. A long
+    put cannot be sized to the shares held: it opens the count its own allocation buys.
+    An omitted allocation is 10% of buying power. Omit `against` for a covered call:
+    it selects a held long call, never stock. The two calls are then held as one vertical,
+    calendar or diagonal position, whatever the builder says, so leave the spread type out
+    of rules about either call. OptionPositionCount still sees each call; every other position
+    indicator sees one position, long when it cost a net debit. Close either call alone with
+    a close_scope of "leg".
+    """
     return _compact(
         {
             "type": "OpenOption",
@@ -1116,6 +1163,8 @@ def greeks_trigger(**bounds: Optional[float]) -> Dict[str, Any]:
     mapping = {
         "min_spread_delta": "minSpreadDelta",
         "max_spread_delta": "maxSpreadDelta",
+        "min_delta_per_contract": "minDeltaPerContract",
+        "max_delta_per_contract": "maxDeltaPerContract",
         "min_iv": "minIv",
         "max_iv": "maxIv",
         "min_spread_theta": "minSpreadTheta",
@@ -1144,6 +1193,13 @@ def close_option(
     triggers: Optional[Sequence[Dict[str, Any]]] = None,
     quantity: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """Close option positions.
+
+    A close_scope of "spread" (default) closes every leg of a matching position together,
+    judged on the whole position's profit and its nearest expiration. "leg" closes only the legs the selectors match,
+    each judged on its own profit and expiration. Use "leg" to buy back a short call and
+    keep the long call it was sold against.
+    """
     return _compact(
         {
             "type": "CloseOption",
@@ -1213,7 +1269,7 @@ def strategy(
     *,
     active: Optional[bool] = None,
     order_execution: Optional[Dict[str, Any]] = None,
-    pending_order_policy: Optional[Literal["Wait", "WaitForTarget", "CancelConflictingBuys"]] = None,
+    pending_order_policy: Optional[Literal["Wait", "WaitForTarget"]] = None,
 ) -> Dict[str, Any]:
     return _compact(
         {
@@ -1269,7 +1325,8 @@ def portfolio(
     """dividend_policy: "cash" (default when omitted) keeps dividends as cash;
     "reinvest" buys more of the paying stock on each pay date.
     policy takes only {"stockEligibility": {...}} (market-cap bounds,
-    industryFilter, missingMarketCapBehavior, shareClassBehavior). Automated
+    industryFilter, missingMarketCapBehavior, shareClassBehavior,
+    excludedTickers). Automated
     trading is never authored; only the owner enables it in the NexusTrade UI.
     """
     return Portfolio(
@@ -1327,7 +1384,7 @@ def AverageDirectionalIndex(
 ) -> Indicator:
     """Wilder's ADX: trend strength on 0-100, with optional +DI and -DI trend-direction lines. ADX above ~25 is conventionally a strong trend. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     line: Which ADX-system line to evaluate
     """
@@ -1344,9 +1401,9 @@ def AverageTrueRange(
     length: float = 14,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The average of True Range over a window. A smoothed measure of volatility used for position sizing and stop-losses. Range: >= 0.
+    """The average of True Range over a window. A smoothed measure of volatility used for position sizing and stop-losses. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "AverageTrueRange"}
@@ -1376,9 +1433,9 @@ def BollingerBand(
 ) -> Indicator:
     """One Bollinger band, returned as a single number: the simple moving average of price plus the given number of standard deviations of price over the same window. A positive number gives the upper band, a negative number the lower band, and 0 the moving average itself. Range: Same scale as price.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    num_standard_deviations: How many standard deviations from the mean
+    num_standard_deviations: Standard deviations from the mean: positive for the upper band, negative for the lower band (-2), 0 for the middle. Default 1.
     """
     d: Dict[str, Any] = {"type": "BollingerBand"}
     _set_asset(d, "targetAsset", asset)
@@ -1417,7 +1474,7 @@ def ChaikinMoneyFlow(
 ) -> Indicator:
     """Money flow volume over money volume across N bars, bounded in -1 to +1. Sustained readings above +0.2 show institutional accumulation. Range: -1 to +1.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "ChaikinMoneyFlow"}
@@ -1437,10 +1494,10 @@ def ChartBar(
 ) -> Indicator:
     """Prices, the average close, or the end time of completed chart candles, built from contiguous minute data. Stock candles align to the regular trading session. Range: Same scale as price for open, high, low, close and sma; the endTime line returns the end time of the newest selected candle in Unix seconds.
     asset: Ticker name (ex. SPY, BTC)
-    bar_minutes: Completed candles: stocks divide the 390-minute regular session from 9:30 ET. Crypto divides the 1440-minute UTC day or uses 10080 for a Monday UTC week; legacy intraday sizes remain valid. Observation cadence must be Minute even for daily/weekly candles.
+    bar_minutes: Completed candles: stocks divide the 390-minute regular session from 9:30 ET. Crypto divides the 1440-minute UTC day or uses 10080 for a Monday UTC week; legacy intraday sizes remain valid. Observation cadence must be Minute even for daily/weekly candles. Default 5.
     line: open: oldest selected candle; close: newest; high/low: range; sma: mean candle closes.
-    bars: Number of chart candles, not elapsed minutes. SMA20 on five-minute candles: barMinutes=5, bars=20.
-    offset_bars: Skip this many latest completed candles. 1 selects the previous window.
+    bars: Number of chart candles, not elapsed minutes. SMA20 on five-minute candles: barMinutes=5, bars=20. Default 1.
+    offset_bars: Skip this many latest completed candles. 1 selects the previous window. Default 0.
     minute_policy: strict requires every minute. observed aggregates actual eligible-trade prints, skips empty candles, and publishes after the clock bucket closes. No synthetic prices; source coverage is a separate check.
     """
     d: Dict[str, Any] = {"type": "ChartBar"}
@@ -1462,9 +1519,9 @@ def CommodityChannelIndex(
 ) -> Indicator:
     """Deviation of the typical price from its moving average, scaled by mean deviation. Readings above +100 are overbought, below -100 oversold. Range: Unbounded (typically -300 to +300).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    constant: Divisor scaling the mean deviation
+    constant: Divisor scaling the mean deviation. Default 0.015.
     """
     d: Dict[str, Any] = {"type": "CommodityChannelIndex"}
     _set_asset(d, "targetAsset", asset)
@@ -1476,10 +1533,10 @@ __all__.append("CommodityChannelIndex")
 
 def CompoundAnnualGrowthRate(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str],
     years: float,
 ) -> Indicator:
-    """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded (percentage).
+    """The annualized growth rate of a fundamental metric over a specified number of years. Smooths out quarterly volatility to show the long-term trend. Range: Unbounded, in percent units: 10 means 10% growth per year.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     years: Floating point years value
@@ -1497,10 +1554,10 @@ def ConsecutiveDecrease(
     period: Literal["Year", "Quarter", "Month"],
     lookback: float,
 ) -> Indicator:
-    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveIncrease(Fundamental(AAPL, totalRevenue), Quarter, 8) (consecutive completed quarters of higher reported revenue for AAPL, up to 8).
+    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). N periods in a row is count >= N with lookback at least N; count > 0 is already true after one period. Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveDecrease(Fundamental(AAPL, totalRevenue), Quarter, 3) >= 3 (AAPL's reported revenue fell in each of the last 3 completed quarters).
     indicator: The inner indicator whose period closing values are compared. Pass CANDIDATE to its asset in a dynamic rebalance pipeline.
     period: Calendar period (America/New_York) whose closing values are compared.
-    lookback: Whole number of completed periods to count, 1 to 60; the streak is capped here.
+    lookback: Most completed periods to count, 1 to 60. It caps the streak and does not require it: all of the last 4 periods is lookback 4 and a result of at least 4.
     """
     d: Dict[str, Any] = {"type": "ConsecutiveDecrease"}
     d["period"] = _enum(period, ["Year","Quarter","Month"], "period")
@@ -1515,10 +1572,10 @@ def ConsecutiveIncrease(
     period: Literal["Year", "Quarter", "Month"],
     lookback: float,
 ) -> Indicator:
-    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveIncrease(Fundamental(AAPL, totalRevenue), Quarter, 8) (consecutive completed quarters of higher reported revenue for AAPL, up to 8).
+    """Number of consecutive completed calendar periods (America/New_York; period is Year, Quarter or Month), ending with the last completed period, whose closing value of the inner indicator was strictly higher (ConsecutiveIncrease) or strictly lower (ConsecutiveDecrease) than the previous period's closing value. A period's closing value is the inner indicator's last non-null value observed in that period. The in-progress current period never counts, equal values are not a change, and a completed period with no value breaks the streak. The count is capped at lookback (an integer from 1 to 60). N periods in a row is count >= N with lookback at least N; count > 0 is already true after one period. Returns null when no completed period has a value. Examples: ConsecutiveIncrease(LastDividend(KO), Year, 10) >= 10 (KO raised its regular dividend per share in each of the last 10 completed years); ConsecutiveDecrease(Fundamental(AAPL, totalRevenue), Quarter, 3) >= 3 (AAPL's reported revenue fell in each of the last 3 completed quarters).
     indicator: The inner indicator whose period closing values are compared. Pass CANDIDATE to its asset in a dynamic rebalance pipeline.
     period: Calendar period (America/New_York) whose closing values are compared.
-    lookback: Whole number of completed periods to count, 1 to 60; the streak is capped here.
+    lookback: Most completed periods to count, 1 to 60. It caps the streak and does not require it: all of the last 4 periods is lookback 4 and a result of at least 4.
     """
     d: Dict[str, Any] = {"type": "ConsecutiveIncrease"}
     d["period"] = _enum(period, ["Year","Quarter","Month"], "period")
@@ -1535,7 +1592,7 @@ def ConsecutiveTrue(
 ) -> Indicator:
     """Report whether the ordinary condition has stayed true for the elapsed window. This is elapsed time, not a count of checks.
     condition: Condition evaluated over the window.
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "ConsecutiveTrue"}
@@ -1550,9 +1607,9 @@ def Correlation(
     length: float = 60,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Rolling Pearson correlation (-1 to 1) of two indicators' period-over-period returns over N paired observations. Flat or degenerate windows read no-signal instead of a fabricated number.
+    """Rolling Pearson correlation (-1 to 1) of two price series' returns over N paired observations, such as Price of a stock with Price of SPY. The period-over-period returns are taken here, so a PriceRateOfChange input would correlate the changes in returns, a different number. The first series' beta to the second is this times the first's standard deviation of returns over the second's. When both read ChartBar candles of one size, an intraday window is time and each completed candle is one observation: 60 TradingMinute over 5-minute candles is 12. Flat or degenerate windows read no-signal instead of a fabricated number.
     operands: One list of exactly 2 sub-indicators.
-    length: Length of time
+    length: Length of time. Default 60.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "Correlation"}
@@ -1570,7 +1627,7 @@ def CountTrue(
 ) -> Indicator:
     """Count matching intervals inside a time lookback. The ordinary condition owns comparisons/events. countInterval contributes at most one match per interval; omitted means one unit of the lookback interval. TradingDay skips closed exchange dates.
     condition: Ordinary condition whose matching intervals are counted.
-    length: Lookback length.
+    length: Lookback length. Default 1.
     interval: Lookback time unit; TradingDay uses observed exchange sessions and TradingMinute (at most 1439) counts regular-session minutes across closed periods.
     count_interval: Count at most once per this interval. Omit for one unit of the lookback interval.
     """
@@ -1725,8 +1782,8 @@ def DaysSinceOptionOrder(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
-    position_effect: Literal["open", "close"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
+    position_effect: Optional[Literal["open", "close"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
@@ -1745,8 +1802,10 @@ def DaysSinceOptionOrder(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
-    d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if position_effect is not None:
+        d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -1761,7 +1820,7 @@ def DaysSinceOrder(
     side: Literal["Buy", "Sell"],
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
 ) -> Indicator:
-    """The number of days since the most recent order matching the specified filters. Range: >= 0 (days), or a large number if no matching order exists.
+    """Elapsed calendar days since the most recent order matching the specified filters. Weekends and holidays count: 5 trading days is about 7. Range: >= 0 (days), or a large number if no matching order exists.
     assets: Ticker(s) whose orders are counted. One string or an array.
     side: Buy or Sell
     """
@@ -1774,7 +1833,7 @@ def DaysSinceOrder(
 __all__.append("DaysSinceOrder")
 
 def DaysSinceStrategyFired() -> Indicator:
-    """The number of days since the current strategy last produced an execution artifact. Counts same-strategy order rows, rebalance orders, and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
+    """Elapsed calendar days since the current strategy last produced an execution artifact. Weekends and holidays count: 5 trading days is about 7. Counts same-strategy order rows, rebalance orders (one shared with another rebalance that fired at the same time counts for both), and launched agents. Range: >= 0 (days), or a large number if the strategy has never fired.
     """
     d: Dict[str, Any] = {"type": "DaysSinceStrategyFired"}
     return Indicator(d)
@@ -1813,7 +1872,7 @@ def DonchianChannel(
 ) -> Indicator:
     """Highest high and lowest low over N bars with a midline. Breaks of either edge are breakout entries; the midline is the first pullback level. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     line: Which Donchian line to evaluate
     """
@@ -1861,7 +1920,7 @@ def Exponentiation(
     exponent: float = 2,
 ) -> Indicator:
     """Raises an indicator to a specified power.
-    exponent: The exponent to raise the value to
+    exponent: The exponent to raise the value to. Default 2.
     """
     d: Dict[str, Any] = {"type": "Exponentiation"}
     d["exponent"] = exponent
@@ -1872,9 +1931,9 @@ __all__.append("Exponentiation")
 
 def Fundamental(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"],
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str],
 ) -> Indicator:
-    """A financial metric from a company's statements or derived valuation ratios.
+    """A financial metric from a company's statements or derived valuation ratios. Range: Income statement and cash flow figures (revenue, profits, EBITDA, EPS, free cash flow) cover one fiscal quarter, so TrailingSum with length 4 gives a full year. For a company that only files annual reports the statement figures cover one year, and TrailingSum counts each as four quarters, so length 4 is a full year for every company. Balance sheet figures are the latest reported amounts. Ratios ending in TTM cover twelve months. dividendYield is a decimal: 0.03 means 3%.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
     """
@@ -1888,7 +1947,7 @@ __all__.append("Fundamental")
 def GapPercentage(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The gap size expressed as a percentage of the previous close. Range: Unbounded (percentage).
+    """The gap size expressed as a percentage of the previous close. Range: Unbounded, in percent units: 3 means a 3% gap up and -3 means a 3% gap down.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "GapPercentage"}
@@ -1945,8 +2004,8 @@ def HyperliquidConsensus(
     """Point-in-time Hyperliquid Top-K winner rolling 7-day held-position consensus for a cryptocurrency or xyz-covered U.S. equity (lake.hyperliquid_consensus_daily). Each completed UTC day T ranks wallets per venue (native hyperliquid crypto separately from xyz equities) strictly by prior trailing 30-day after-fee closed P&L over [T-30, T-1] (never requiring 1-day profitability, which mean-reverts), then measures the trailing 7-day held-position direction ([T-6, T]) of those Top-K winners on each coin. Every row becomes visible at effective_at = T + 2 UTC days (00:00 UTC) with zero lookahead, surviving daily archive publication and an extra day of execution lag. Designed for weekly cross-asset ranking inside DynamicRebalance across Crypto or xyz-covered U.S. stocks rather than single-asset daily timing. measure (default Roll7PosBreadth): Roll7PosBreadth is (long - short) / activeTopWallets from -1.0 to 1.0, LongShare is long / activeTopWallets from 0.0 to 1.0, NetWallets is long minus short active top winners, ActiveTopWallets is the count of Top-K winners holding a non-zero position over the trailing 7 days. cohortSize (default 100) must be 50 or 100. minActiveWallets (default 1, up to cohortSize) returns no value when fewer top wallets are active on that asset. Coverage begins on 2025-11-18 (first effective readings 2025-11-20); assets without a fresh reading within 7 UTC days have no value.
     asset: Crypto or xyz-covered U.S. stock; pass CANDIDATE inside a DynamicRebalance pipeline.
     measure: Roll7PosBreadth (-1 to 1, verified default), LongShare (0 to 1), NetWallets (long minus short), or ActiveTopWallets.
-    cohort_size: Top-K strictly prior trailing 30-day after-fee winner cohort (50 or 100).
-    min_active_wallets: Minimum active top wallets holding a rolling 7-day position on the asset (returns no value below this).
+    cohort_size: Top-K strictly prior trailing 30-day after-fee winner cohort (50 or 100). Default 100.
+    min_active_wallets: Minimum active top wallets holding a rolling 7-day position on the asset (returns no value below this). Default 1.
     """
     d: Dict[str, Any] = {"type": "HyperliquidConsensus"}
     _set_asset(d, "targetAsset", asset)
@@ -1964,11 +2023,11 @@ def IchimokuCloud(
     span_length: float = 52,
     line: Literal["tenkan", "kijun", "senkouA", "senkouB", "chikou"] = "tenkan",
 ) -> Indicator:
-    """Five-line trend system: Tenkan and Kijun midpoints, Senkou A/B cloud bands, and the Chikou lagging line. Lines are evaluated unshifted. Price above the cloud with Tenkan above Kijun is the full bullish alignment. Range: Price scale.
+    """Five-line trend system: Tenkan and Kijun midpoints, Senkou A/B cloud bands, and the Chikou lagging line. The standard 9/26/52 setup is length 9 with span length 52; Kijun's 26 follows from length. Lines are evaluated unshifted, so the cloud a chart draws under today's price is each Senkou line 26 bars ago. Price above the cloud with Tenkan above Kijun is the full bullish alignment. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 9.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    span_length: Senkou B lookback in bars (Kijun scales from conversion)
+    span_length: Senkou B lookback in bars, 52 in the standard setup. Not the Kijun length, which is 26/9 of the conversion length. Default 52.
     line: Which Ichimoku line to evaluate (unshifted)
     """
     d: Dict[str, Any] = {"type": "IchimokuCloud"}
@@ -1986,7 +2045,7 @@ def ImpliedVolatility(
 ) -> Indicator:
     """Constant-maturity at-the-money implied volatility for the underlying, built from the options chain (near-target-DTE expirations, |delta|≈0.50 call/put average, linearly interpolated). Units are annualized decimals (0.25 = 25%). Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: > 0 (annualized decimal).
     asset: Ticker name (ex. SPY, BTC)
-    dte: Target constant-maturity tenor in calendar days (e.g. 30)
+    dte: Target constant-maturity tenor in calendar days (e.g. 30). Default 30.
     """
     d: Dict[str, Any] = {"type": "ImpliedVolatility"}
     _set_asset(d, "targetAsset", asset)
@@ -1998,8 +2057,8 @@ __all__.append("ImpliedVolatility")
 def Index(
     metric: Literal["VIX", "SPX", "NDX", "DJI", "RUT", "SKEW", "VVIX", "USDBROAD", "TNX"] = "VIX",
 ) -> Indicator:
-    """Daily level for a market index or benchmark (e.g. VIX, SPX) from hydrated index price data — not a tradable equity price. Range: Unbounded (index points).
-    metric: Ticker key matching hydrated index price data (add more in BigQuery + rehydrate as needed)
+    """Daily level of a market index or benchmark (e.g. VIX, SPX), not a tradable price. TNX is the 10-year Treasury yield times ten: 45 means 4.5%. Range: Unbounded (index points).
+    metric: The index to read. TNX is the 10-year Treasury yield times ten, so 45 means 4.5%. Divide it by 10 to compare it with a yield in percent
     """
     d: Dict[str, Any] = {"type": "Index"}
     d["metric"] = _enum(metric, ["VIX","SPX","NDX","DJI","RUT","SKEW","VVIX","USDBROAD","TNX"], "metric")
@@ -2039,7 +2098,7 @@ def IndicatorAtEntry(
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
     anchor: Literal["LatestFill", "HoldingEntry"] = "LatestFill",
 ) -> Indicator:
-    """The value an indicator held at a matching fill of the asset. The entry anchor chooses the fill: LatestFill (the default) follows the most recent matching fill; HoldingEntry preserves the original holding entry when shares are added. The captured level stays fixed instead of rolling forward. In the form, a candidate-bound condition may leave the asset empty and the surrounding action supplies it; SDK code always passes the asset, using CANDIDATE inside a rebalance pipeline.
+    """The value an indicator held at a matching fill of the asset. The entry anchor chooses the fill: LatestFill (the default) follows the most recent matching fill; HoldingEntry preserves the original holding entry when shares are added. With the Sell side, HoldingEntry also follows an open short. The captured level stays fixed instead of rolling forward. In the form, a candidate-bound condition may leave the asset empty and the surrounding action supplies it; SDK code always passes the asset, using CANDIDATE inside a rebalance pipeline.
     asset: Ticker name (ex. SPY, BTC)
     side: The side of the fill the value is anchored to
     order_status: Matches order events with this status
@@ -2059,7 +2118,7 @@ def IndicatorAtMinutesAfterOpen(
     minutes_after_open: float = 30,
 ) -> Indicator:
     """Captures the first non-null evaluated indicator value at or after the configured number of minutes after market open. The captured value is then frozen until its next daily reset. A delayed evaluation can capture after the target minute.
-    minutes_after_open: The number of minutes after market open to capture the indicator value
+    minutes_after_open: The number of minutes after market open to capture the indicator value. Default 30.
     """
     d: Dict[str, Any] = {"type": "IndicatorAtMinutesAfterOpen"}
     d["minutesAfterOpen"] = minutes_after_open
@@ -2073,8 +2132,8 @@ def IndicatorExponentialMovingAverage(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Computes the Exponential Moving Average of any other indicator. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time
+    """Computes the Exponential Moving Average of any other indicator. Over a ChartBar close, an intraday window takes each completed candle as one sample, and a TradingDay window takes one sample a day. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes, except in a window over ChartBar candles of one size; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorExponentialMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorExponentialMovingAverage"}
@@ -2090,7 +2149,7 @@ def IndicatorMaximum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling maximum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMaximum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMaximum"}
@@ -2105,8 +2164,8 @@ def IndicatorMeanAbsoluteDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Computes the MAD of any indicator over a window. Less sensitive to outliers than standard deviation.
-    length: Length of time
+    """Computes the MAD of any indicator over a window. Less sensitive to outliers than standard deviation. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMeanAbsoluteDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMeanAbsoluteDeviation"}
@@ -2122,7 +2181,7 @@ def IndicatorMinimum(
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
     """Rolling minimum of one numeric operand over a time window. ChartBar observations keep their completed candle end time; repeated reads do not extend their age. Available history is used, so express full-history coverage separately.
-    length: Length of time
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorMinimum(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorMinimum"}
@@ -2137,8 +2196,8 @@ def IndicatorRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The percentage change of any indicator over a window.
-    length: Length of time
+    """The percentage change of any indicator over a window, measured from the oldest reading it has inside that window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5% from a positive starting value. A negative starting value, such as a net loss, reverses the sign.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorRateOfChange(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorRateOfChange"}
@@ -2153,8 +2212,8 @@ def IndicatorSimpleMovingAverage(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Computes the Simple Moving Average of any other indicator over a window. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
-    length: Length of time
+    """Computes the Simple Moving Average of any other indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles. TradingDay follows the input markets: crypto-only inputs use elapsed 24-hour days, including weekends, just like Day. Stock, option, mixed-market and asset-free expressions use confirmed exchange sessions. The window does not change intraday prices into daily closing prices. TradingMinute counts regular-session minutes the same way, so a 70 TradingMinute window at 9:45 reaches back to 3:06 PM on the prior session (the overnight gap is one step); crypto-only inputs use elapsed minutes. It allows at most 1439 minutes, except in a window over ChartBar candles of one size; use TradingDay for longer lookbacks. Indicators read every tick have no TradingMinute value outside regular hours, and windows over a ChartBar keep the value of its latest completed candle.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorSimpleMovingAverage(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorSimpleMovingAverage"}
@@ -2169,8 +2228,8 @@ def IndicatorStandardDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Computes the standard deviation of any indicator over a window.
-    length: Length of time
+    """Computes the standard deviation of any indicator over a window. Over ChartBar candles, a TradingMinute window that is a whole number of candles holds exactly that many completed candles, at any length and across nights and early closes: 3000 TradingMinute over 15-minute candles is 200 candles.
+    length: Length of time, not a number of candles. 12 periods on a 10-minute chart is IndicatorStandardDeviation(ChartBar(asset, 10, "close"), 12 * 10, "TradingMinute"): periods times candle minutes. Without an interval the length is trading days. A TradingMinute window over a ChartBar counts completed candles exactly at any length: 200 periods on a 15-minute chart is 200 * 15. A TradingDay window samples once a day instead of once per candle. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IndicatorStandardDeviation"}
@@ -2208,7 +2267,7 @@ def IndustryNewsSentiment(
     """News sentiment about an industry over its last lookbackDays daily news snapshots (default 1, the latest). industry is one of the canonical industry tags (the same list IsIndustry uses). Headlines come from the GDELT global news feed, and a fine-tuned model scores every headline that mentions the industry: whether it is really about the industry, and whether it is positive, neutral or negative news for it (a headline it calls neutral scores 0; others score from -1.0 to 1.0). Each trading day has one snapshot at 09:15 New York, and a headline counts toward the first session whose 09:15 cutoff is at or after the time GDELT published it. Backtests and live trading read the same rows. lookbackDays counts trading sessions whether or not the industry had news in them; a single session is noisy, and about 20 sessions is the usual window for a sentiment rule. Only headlines the model judges to be about the industry count, and copies of one story within 7 days count once per session. measure (default Mean): Mean is the average sentiment from -1.0 to 1.0, Median is the middle score (the average of the two middle scores for an even count), NetCount is positive minus negative headlines, ArticleCount is the number of qualifying headlines. Coverage begins on 2019-09-23: a window reaching earlier is measured over the sessions since then, and the backtest warns that it held less history than configured. Every measure has no value across sessions with no published snapshot, or when the latest snapshot due has not been published. Mean and Median also have no value when the window holds no qualifying headline; the counts are then 0. The value is the same for every asset: it takes no target asset. includeMemberCompanies (default false): also count headlines about the industry's member companies. A headline the model judges to be about a company (for example "SpaceX valuation hits a record") then counts toward every industry that company belongs to with core or material exposure in NexusTrade's industry classification, including companies not yet listed, by SEC CIK. A headline counts once per industry even when it names several member companies or also names the industry, scored by its industry score when it has one and otherwise by its score for the member company it is most about (ties to the numerically lowest SEC CIK); copies of one story count once per session across both kinds. Membership is the company's classification public when the headline appeared, or its first classification for headlines before that, so older history, and the history placed for a newly listed company, uses a membership that became known later. Default false reads exactly the headlines that name the industry.
     industry: Canonical industry tag whose news to read, as IsIndustry lists it. Legacy aliases are separate news series and are rejected, never mapped.
     measure: Median: middle score from -1 to 1 (the average of the two middle scores for an even count), with no value when no qualifying headline. Mean: average sentiment from -1 to 1, with no value when the window has no qualifying headline. NetCount: positive minus negative headlines. ArticleCount: qualifying headlines. Every measure has no value across missing snapshots or when the due snapshot is unpublished. Before coverage begins on 2019-09-23 the window holds the sessions available.
-    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest and about 20 is the usual window. The same value for every asset.
+    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest and about 20 is the usual window. The same value for every asset. Default 1.
     include_member_companies: Also count headlines about the industry's member companies, each headline once per industry. Default false reads only headlines that name the industry.
     """
     d: Dict[str, Any] = {"type": "IndustryNewsSentiment"}
@@ -2265,11 +2324,11 @@ def InstitutionalHoldings(
     window_days: float = 180,
     instrument: Literal["Equity", "Call", "Put"] = "Equity",
 ) -> Indicator:
-    """Institutional positions in the asset disclosed on SEC Form 13F. Naming a manager follows one institution; an empty manager reads every manager holding the asset (SDK code passes an empty string). Level metrics read the latest quarter whose filing became public on or before the evaluation date; change metrics compare it with the quarter before. Positions are never summed across quarters, and an amended filing replaces the original only from the moment the amendment became public. Range: Counts, shares, dollars or a top-5 share of holdings; 0 when no 13F naming the asset was public within the window.
+    """Institutional positions in the asset disclosed on SEC Form 13F. Naming a manager follows one institution; an empty manager reads every manager holding the asset (SDK code passes an empty string). Level metrics read the latest quarter whose filing became public on or before the evaluation date; change metrics compare it with the quarter before. Positions are never summed across quarters, and an amended filing replaces the original only from the moment the amendment became public. Range: Counts, shares or dollars; BookSharePercent is 0 to 100 and ConcentrationTop5 is a fraction from 0 to 1 (0.5 means 50%); 0 when no 13F naming the asset was public within the window.
     asset: Ticker name (ex. SPY, BTC)
     manager: Optional: a CIK such as 1067983, or part of a manager's name such as Renaissance Technologies. Leave empty for every manager. A CIK is exact; a name can match several firms
     metric: Managers holding, shares or value held, concentration, or the change since the previous quarter
-    window_days: Read a disclosed period only if its filing became public within this many trailing days
+    window_days: Read a disclosed period only if its filing became public within this many trailing days. Default 180.
     instrument: Calls and puts require an exact manager CIK and its effective public book
     """
     d: Dict[str, Any] = {"type": "InstitutionalHoldings"}
@@ -2330,14 +2389,17 @@ __all__.append("IsIndexMember")
 def IsIndustry(
     asset: Union[str, Dict[str, Any], _Candidate],
     industry: Literal["technology", "financialServices", "healthcare", "energy", "consumerGoods", "entertainmentAndMedia", "manufacturing", "transportation", "realEstate", "utilities", "agriculture", "education", "retail", "artificialIntelligence", "aiInfrastructure", "analytics", "cloudComputing", "dataCenter", "database", "cybersecurity", "developerTools", "software", "saas", "enterpriseSoftware", "customerExperienceSoftware", "productivityTools", "collaborationSoftware", "digitalSignatureAndAuthentication", "hardware", "consumerElectronics", "networking", "semiconductor", "chipDesign", "chipManufacturing", "semiconductorEquipment", "gpuAndAccelerators", "memoryAndStorage", "quantumComputing", "robotics", "industrialAutomation", "iot", "smartDevices", "wearable", "3dPrinting", "augmentedReality", "virtualReality", "space", "satellites", "aerospace", "defense", "drones", "financialInfrastructure", "capitalMarketsTechnology", "banking", "assetManagement", "brokerage", "payments", "fintech", "insurance", "autoInsurance", "homeInsurance", "lifeInsurance", "healthInsurance", "blockchain", "cryptocurrency", "biotechnology", "pharmaceuticals", "medicalDevices", "digitalHealth", "lifeSciencesSoftware", "bioinformatics", "computationalBiology", "computationalDrugDiscovery", "oncology", "immunotherapy", "vaccines", "veterinary", "oil", "gas", "oilfieldServices", "cleanEnergy", "renewableEnergy", "solarEnergy", "windEnergy", "nuclearEnergy", "hydrogen", "batteryTechnology", "miningAndNaturalResources", "gold", "silver", "chemicals", "advancedMaterials", "waterInfrastructure", "wasteManagementAndRecycling", "forestry", "construction", "buildingMaterials", "electricalAndGridInfrastructure", "logisticsAndSupplyChain", "airline", "maritime", "railroads", "automotive", "electricVehicle", "autonomousTransportation", "recreationalVehicle", "cruise", "rideShare", "printing", "packaging", "householdProducts", "ecommerce", "digitalMarketplace", "fashionAndApparel", "luxuryGoods", "jewelry", "foodAndBeverage", "foodDelivery", "nutrition", "petCare", "outdoorAndRecreationalEquipment", "sportsAndFitness", "cannabis", "hospitalityAndTravel", "homeSecurity", "advertising", "gaming", "gambling", "sportsBetting", "socialMedia", "streaming", "movies", "musicAndAudio", "publishing", "telecommunications", "edtech", "proptech", "informationTechnology", "personalAndHouseholdGoods", "investing", "spaceExploration", "alternativeEnergy", "clothesAndApparal", "computationalChemistry", "customerEngagement", "dataVisualization", "graphicsCard", "materialScience", "medicine", "messaging", "phones", "security", "socialNetwork", "television", "videoConferencing", "videos", "waterPurifaction", "waterTreatment"],
+    exposure: Literal["ANY", "CORE"] = "ANY",
 ) -> Indicator:
-    """Returns 1 if the asset belongs to a specified industry, 0 otherwise. Over 100 categories supported including Artificial Intelligence, Semiconductor, Electric Vehicles, Space Exploration, Healthcare, Biotechnology, Cloud Computing, Cybersecurity, Renewable Energy, and many more.
+    """Returns 1 if the asset belongs to a specified industry, 0 otherwise. Over 100 categories supported including Artificial Intelligence, Semiconductor, Electric Vehicles, Space Exploration, Healthcare, Biotechnology, Cloud Computing, Cybersecurity, Renewable Energy, and many more. exposure: CORE keeps only companies whose primary business is the industry. ANY (the default) also keeps companies where it is a material side business, so ANY technology includes Ford (connected-vehicle software) and Berkshire Hathaway. Use CORE when a request names an industry's stocks ("tech stocks", "healthcare companies"), and ANY when it asks for any exposure to the industry. ETFs and companies with no grade never match CORE.
     asset: Ticker name (ex. SPY, BTC)
     industry: The industry to check membership against
+    exposure: CORE keeps only companies whose primary business is the industry. ANY (the default) also keeps companies where it is a material side business, so ANY technology includes Ford (connected-vehicle software) and Berkshire Hathaway. Use CORE when a request names an industry's stocks ("tech stocks", "healthcare companies"), and ANY when it asks for any exposure to the industry. ETFs and companies with no grade never match CORE.
     """
     d: Dict[str, Any] = {"type": "IsIndustry"}
     _set_asset(d, "targetAsset", asset)
     d["industry"] = _enum({"informationTechnology":"technology","personalAndHouseholdGoods":"householdProducts","investing":"assetManagement","spaceExploration":"space","alternativeEnergy":"cleanEnergy","clothesAndApparal":"fashionAndApparel","computationalChemistry":"computationalDrugDiscovery","customerEngagement":"customerExperienceSoftware","dataVisualization":"analytics","graphicsCard":"gpuAndAccelerators","materialScience":"advancedMaterials","medicine":"pharmaceuticals","messaging":"collaborationSoftware","phones":"consumerElectronics","security":"cybersecurity","socialNetwork":"socialMedia","television":"streaming","videoConferencing":"collaborationSoftware","videos":"streaming","waterPurifaction":"waterInfrastructure","waterTreatment":"waterInfrastructure"}.get(industry, industry), ["technology","financialServices","healthcare","energy","consumerGoods","entertainmentAndMedia","manufacturing","transportation","realEstate","utilities","agriculture","education","retail","artificialIntelligence","aiInfrastructure","analytics","cloudComputing","dataCenter","database","cybersecurity","developerTools","software","saas","enterpriseSoftware","customerExperienceSoftware","productivityTools","collaborationSoftware","digitalSignatureAndAuthentication","hardware","consumerElectronics","networking","semiconductor","chipDesign","chipManufacturing","semiconductorEquipment","gpuAndAccelerators","memoryAndStorage","quantumComputing","robotics","industrialAutomation","iot","smartDevices","wearable","3dPrinting","augmentedReality","virtualReality","space","satellites","aerospace","defense","drones","financialInfrastructure","capitalMarketsTechnology","banking","assetManagement","brokerage","payments","fintech","insurance","autoInsurance","homeInsurance","lifeInsurance","healthInsurance","blockchain","cryptocurrency","biotechnology","pharmaceuticals","medicalDevices","digitalHealth","lifeSciencesSoftware","bioinformatics","computationalBiology","computationalDrugDiscovery","oncology","immunotherapy","vaccines","veterinary","oil","gas","oilfieldServices","cleanEnergy","renewableEnergy","solarEnergy","windEnergy","nuclearEnergy","hydrogen","batteryTechnology","miningAndNaturalResources","gold","silver","chemicals","advancedMaterials","waterInfrastructure","wasteManagementAndRecycling","forestry","construction","buildingMaterials","electricalAndGridInfrastructure","logisticsAndSupplyChain","airline","maritime","railroads","automotive","electricVehicle","autonomousTransportation","recreationalVehicle","cruise","rideShare","printing","packaging","householdProducts","ecommerce","digitalMarketplace","fashionAndApparel","luxuryGoods","jewelry","foodAndBeverage","foodDelivery","nutrition","petCare","outdoorAndRecreationalEquipment","sportsAndFitness","cannabis","hospitalityAndTravel","homeSecurity","advertising","gaming","gambling","sportsBetting","socialMedia","streaming","movies","musicAndAudio","publishing","telecommunications","edtech","proptech"], "industry")
+    d["exposure"] = _enum(exposure, ["ANY","CORE"], "exposure")
     return Indicator(d)
 
 __all__.append("IsIndustry")
@@ -2363,7 +2425,7 @@ def IVHVRatio(
 ) -> Indicator:
     """Constant-maturity ATM implied volatility divided by annualized close-to-close realized volatility (HV) over hvWindow trading days. Values > 1 mean options are pricing more vol than recently realized. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    hv_window: Trading days of log-return history for realized volatility
+    hv_window: Trading days of log-return history for realized volatility. Default 20.
     """
     d: Dict[str, Any] = {"type": "IVHVRatio"}
     _set_asset(d, "targetAsset", asset)
@@ -2379,7 +2441,7 @@ def IVPercentile(
 ) -> Indicator:
     """Percent of sessions in the lookback window whose constant-maturity ATM IV was strictly below today's (0–100). Distinct from IV Rank. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: 0–100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 252.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IVPercentile"}
@@ -2396,7 +2458,7 @@ def IVRank(
 ) -> Indicator:
     """Where today's constant-maturity ATM IV sits between the lookback window's high and low: (IV − IV_low) / (IV_high − IV_low) × 100. Distinct from IV Percentile. Used on each candidate of a dynamic rebalance over a broad universe (all US stocks, an index or a watchlist), it reads options chains with Greeks for every stock in that universe instead of one underlying, so the run is heavier than with a named ticker or a specific asset list. Range: 0–100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 252.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "IVRank"}
@@ -2415,9 +2477,9 @@ def KeltnerChannel(
 ) -> Indicator:
     """EMA midline with ATR bands above and below. Tighter than Bollinger in calm tape, so closes outside the bands mean stronger conviction moves. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 20.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    multiplier: How many ATRs from the EMA midline
+    multiplier: How many ATRs from the EMA midline. Default 2.
     line: Which Keltner line to evaluate
     """
     d: Dict[str, Any] = {"type": "KeltnerChannel"}
@@ -2446,7 +2508,7 @@ def LastOrderPrice(
     side: Literal["Buy", "Sell"],
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
 ) -> Indicator:
-    """The execution price of the most recent order matching the specified filters. Range: > 0.
+    """The execution price of the most recent order matching the specified filters, or infinity when no order matches, so a 'below the last order' test passes before the first order. Range: > 0, or infinity when no order matches.
     asset: Ticker name (ex. SPY, BTC)
     side: Matches order events with this side (buy or sell)
     order_status: Matches order events with this status
@@ -2464,7 +2526,7 @@ def Log(
     base: float = 10,
 ) -> Indicator:
     """Logarithm of an indicator with a specified base.
-    base: The base for the logarithm
+    base: The base for the logarithm. Default 10.
     """
     d: Dict[str, Any] = {"type": "Log"}
     d["base"] = base
@@ -2504,7 +2566,7 @@ def MaxDrawdown(
 ) -> Indicator:
     """The largest peak-to-trough percentage decline of the asset's price inside the window, reported as a positive number: 10 means a 10% fall from a high to a later low, and 0 means the price never fell below an earlier price in the window. Measures worst-case downside risk. Range: 0 to 100 (percent, never negative).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaxDrawdown"}
@@ -2519,9 +2581,9 @@ def MaxDrawup(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The maximum trough-to-peak percentage increase over a window. Range: >= 0 (percentage).
+    """The maximum trough-to-peak percentage increase over a window. Range: >= 0, in percent units: 15 means a 15% rise.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaxDrawup"}
@@ -2538,7 +2600,7 @@ def MaximumPrice(
 ) -> Indicator:
     """The highest of the asset's observed prices over a window, including the current one. Each observation is the price at that time (a completed day contributes its close, a completed minute its closing price), not an intrabar high. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MaximumPrice"}
@@ -2567,7 +2629,7 @@ def MinimumPrice(
 ) -> Indicator:
     """The lowest of the asset's observed prices over a window, including the current one. Each observation is the price at that time (a completed day contributes its close, a completed minute its closing price), not an intrabar low. Range: > 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MinimumPrice"}
@@ -2645,8 +2707,8 @@ def MinutesSinceOptionOrder(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
-    position_effect: Literal["open", "close"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
+    position_effect: Optional[Literal["open", "close"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     order_status: Literal["Pending", "Accepted", "Pending User Approval", "Canceled", "Filled", "Partially Filled"] = "Filled",
@@ -2665,8 +2727,10 @@ def MinutesSinceOptionOrder(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
-    d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if position_effect is not None:
+        d["positionEffect"] = _enum(position_effect, ["open","close"], "position_effect")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2712,7 +2776,7 @@ def MoneyFlowIndex(
 ) -> Indicator:
     """Volume-weighted RSI: money flow direction over N bars on a 0-100 scale. Above 80 is overbought, below 20 oversold. Requires volume data. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "MoneyFlowIndex"}
@@ -2740,9 +2804,9 @@ def MovingAverageConvergenceDivergence(
 ) -> Indicator:
     """MACD line (fast EMA minus slow EMA), its signal EMA, or the histogram (MACD minus signal). Classic trend/momentum indicator. Range: Positive or negative for all three lines, in price units: each is a difference of moving averages, not a price level.
     asset: Ticker name (ex. SPY, BTC)
-    fast_length: Period of the fast EMA
-    slow_length: Period of the slow EMA (must exceed the fast length)
-    signal_length: Period of the EMA applied to the MACD line
+    fast_length: Period of the fast EMA. Default 12.
+    slow_length: Period of the slow EMA (must exceed the fast length). Default 26.
+    signal_length: Period of the EMA applied to the MACD line. Default 9.
     interval: Bar interval the MACD is computed on
     line: Which MACD line to evaluate
     """
@@ -2844,7 +2908,7 @@ def NewsSentiment(
     """News sentiment about the asset over its last lookbackDays daily news snapshots (default 1, the latest). Headlines come from the GDELT global news feed, and a fine-tuned model scores every headline that names the company: whether it is really about the company, and whether it is positive, neutral or negative news for it (a headline it calls neutral scores 0; others score from -1.0 to 1.0). Each trading day has one snapshot at 09:15 New York, and a headline counts toward the first session whose 09:15 cutoff is at or after the time GDELT published it. Backtests and live trading read the same rows. lookbackDays counts trading sessions whether or not the asset had news in them; a single session is noisy, and about 20 sessions is the usual window for a sentiment rule. Only headlines the model judges to be about the company count, and copies of one story within 7 days count once per session. measure (default Mean): Mean is the average sentiment from -1.0 to 1.0, Median is the middle score (the average of the two middle scores for an even count), NetCount is positive minus negative headlines, ArticleCount is the number of qualifying headlines. Coverage begins on 2019-09-23: a window reaching earlier is measured over the sessions since then, and the backtest warns that it held less history than configured. Every measure has no value across sessions with no published snapshot, or when the latest snapshot due has not been published. Mean and Median also have no value when the window holds no qualifying headline; the counts are then 0. Headlines are matched to the issuer, so every listed share class reads the same news and META reads Facebook-era headlines.
     asset: Pass CANDIDATE in a dynamic rebalance pipeline.
     measure: Median: middle score from -1 to 1, with no value when no qualifying news. Mean: average sentiment from -1 to 1, with no value when the window has no qualifying news. NetCount: positive minus negative headlines. ArticleCount: qualifying headlines. Every measure has no value across missing snapshots or when the due snapshot is unpublished. Before coverage begins on 2019-09-23 the window holds the sessions available.
-    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest. A row is visible from the snapshot the lake assigned it, the same time in backtests and live trading.
+    lookback_days: Whole trading sessions of daily 09:15 New York news snapshots; 1 is the latest. A row is visible from the snapshot the lake assigned it, the same time in backtests and live trading. Default 1.
     """
     d: Dict[str, Any] = {"type": "NewsSentiment"}
     _set_asset(d, "targetAsset", asset)
@@ -2893,7 +2957,7 @@ def OptionCollateral(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -2909,7 +2973,8 @@ def OptionCollateral(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2922,7 +2987,7 @@ def OptionDaysHeld(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
@@ -2940,7 +3005,8 @@ def OptionDaysHeld(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2954,12 +3020,12 @@ def OptionDaysToExpiration(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     min_or_max: Literal["min", "max"] = "min",
 ) -> Indicator:
-    """Returns the minimum or maximum days to expiration across option spreads matching the filter. Range: 0 to 365+.
+    """Returns the minimum or maximum days to expiration across option spreads matching the filter. Each spread is measured at its nearest-expiring leg. Range: 0 to 365+.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -2972,7 +3038,8 @@ def OptionDaysToExpiration(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -2983,7 +3050,7 @@ def OptionDaysToExpiration(
 __all__.append("OptionDaysToExpiration")
 
 def OptionGrossExposurePercent() -> Indicator:
-    """Sum of absolute option leg marks divided by portfolio value (percent). Matches gross deployment audits. Unfiltered portfolio-wide only. Range: 0% to ∞.
+    """Sum of absolute option leg marks divided by portfolio value (percent). Matches gross deployment audits. Unfiltered portfolio-wide only. Range: >= 0, in percent units: 40 means 40% of portfolio value.
     """
     d: Dict[str, Any] = {"type": "OptionGrossExposurePercent"}
     return Indicator(d)
@@ -2994,7 +3061,7 @@ def OptionPositionCount(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3010,7 +3077,8 @@ def OptionPositionCount(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3023,11 +3091,11 @@ def OptionPositionMaxDrawdown(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
-    """Peak-to-current drawdown of the aggregated P&L percentage across option spreads matching the filter. Stateful counterpart of the Option Position P&L% indicator (OptionPositionPercentChange): while that indicator returns the current P&L percentage, this one tracks the highest value observed and returns how far the position has fallen from that peak. Resets when no matching spreads remain so a fresh entry starts from a clean peak. Range: >= 0 (percentage points of P&L).
+    """Peak-to-current drawdown of the aggregated P&L percentage across option spreads matching the filter. Stateful counterpart of the Option Position P&L% indicator (OptionPositionPercentChange): while that indicator returns the current P&L percentage, this one tracks the highest value observed and returns how far the position has fallen from that peak. Resets when no matching spreads remain so a fresh entry starts from a clean peak. Range: >= 0, in percentage points of P&L: 25 means 25 points below the peak.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -3039,7 +3107,8 @@ def OptionPositionMaxDrawdown(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3052,11 +3121,11 @@ def OptionPositionPercentChange(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
-    """Returns the weighted average P&L percentage across option spreads matching the filter. Range: -100% to ∞.
+    """Returns the weighted average P&L percentage across option spreads matching the filter. Range: Unbounded, in percent units: 50 means up 50% and -50 means down 50%. Short options can fall below -100.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -3068,7 +3137,8 @@ def OptionPositionPercentChange(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3081,11 +3151,11 @@ def OptionPositionValue(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
-    """Returns the total market value of option spreads matching the filter criteria. Range: 0 to ∞ (dollars).
+    """Returns the total market value of option spreads matching the filter criteria. Use Option Position Count = 0 to test for no option positions. Range: Any dollar amount: negative when the matching options are net short.
     underlying: Filter by underlying (e.g., AAPL, SPY). Leave empty for all.
     option_type: Filter by Call or Put. Leave empty for all.
     direction: Filter by Long or Short. Leave empty for all.
@@ -3097,7 +3167,8 @@ def OptionPositionValue(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3110,7 +3181,7 @@ def OptionRealizedPnL(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     lookback_days: Optional[float] = None,
 ) -> Indicator:
     """Returns the net realized P&L in dollars from CLOSED option positions matching the filter, long and short alike. Losing closes count as negative. Measures closes only and subtracts nothing for premium already spent. Lookback Days limits it to closes within that many days of the evaluation date; omit it for the whole life of the book. Range: -∞ to ∞ (dollars).
@@ -3124,7 +3195,8 @@ def OptionRealizedPnL(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if lookback_days is not None:
         d["lookbackDays"] = lookback_days
     return Indicator(d)
@@ -3151,7 +3223,7 @@ def OptionSpreadCount(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3167,7 +3239,8 @@ def OptionSpreadCount(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3180,7 +3253,7 @@ def OptionSpreadEntryPrice(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3196,7 +3269,8 @@ def OptionSpreadEntryPrice(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3209,7 +3283,7 @@ def OptionSpreadLegStrike(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
     leg: Literal["short", "long"] = "short",
@@ -3229,7 +3303,8 @@ def OptionSpreadLegStrike(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3244,7 +3319,7 @@ def OptionUnrealizedPnL(
     underlying: str,
     option_type: Literal["call", "put"],
     direction: Literal["long", "short"],
-    spread_type: Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"],
+    spread_type: Optional[Literal["vertical", "calendar", "diagonal", "ironCondor", "straddle", "strangle", "custom"]] = None,
     min_dte: Optional[float] = None,
     max_dte: Optional[float] = None,
 ) -> Indicator:
@@ -3260,7 +3335,8 @@ def OptionUnrealizedPnL(
     d["underlying"] = underlying
     d["optionType"] = _enum(option_type, ["call","put"], "option_type")
     d["direction"] = _enum(direction, ["long","short"], "direction")
-    d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
+    if spread_type is not None:
+        d["spreadType"] = _enum(spread_type, ["vertical","calendar","diagonal","ironCondor","straddle","strangle","custom"], "spread_type")
     if min_dte is not None:
         d["minDte"] = min_dte
     if max_dte is not None:
@@ -3290,8 +3366,8 @@ def ParabolicSar(
     """Trailing stop-and-reverse level that accelerates toward price as the trend extends. Price crossing the SAR flips the trend. Range: Price scale.
     asset: Ticker name (ex. SPY, BTC)
     interval: Bar interval the SAR trails on
-    step: AF increment per new extreme
-    maximum: AF cap
+    step: AF increment per new extreme. Default 0.02.
+    maximum: AF cap. Default 0.2.
     """
     d: Dict[str, Any] = {"type": "ParabolicSar"}
     _set_asset(d, "targetAsset", asset)
@@ -3349,7 +3425,7 @@ def PoliticalTrades(
     asset: Pass CANDIDATE inside a rebalance pipeline to bind each stock.
     filer: Member full or last name. Pass an empty string for all members.
     metric: Amount-range aggregate, event count, distinct purchasing members, RemainingBuyAmount (surviving original purchase amounts; ignores window; unknown partial quantities retained), or Held: 1 while the member still holds the asset (latest public disclosure is a purchase or partial sale), ignoring the window.
-    window_days: Trailing calendar days measured from when each event became public.
+    window_days: Trailing calendar days measured from when each event became public. Default 90.
     amount_basis: Range endpoint used by amount metrics; LowerBound is conservative.
     instrument: Equity excludes confirmed option disclosures; Option selects them explicitly.
     chamber: Optional advanced cohort filter; named-member requests should normally use All.
@@ -3391,7 +3467,7 @@ __all__.append("PositionEntryPrice")
 def PositionMaxDrawdown(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The maximum percentage decline in the position's unrealized P&L from its peak. Aggregates the stock or crypto holding plus all option spreads on that underlying. Returns 0 at a new high water mark; rises as P&L falls below the peak, so it is never negative. Range: >= 0 (percentage points of P&L).
+    """The maximum percentage decline in the position's unrealized P&L from its peak. Aggregates the stock or crypto holding plus all option spreads on that underlying. Returns 0 at a new high water mark; rises as P&L falls below the peak, so it is never negative. Range: >= 0, in percentage points of P&L: 25 means 25 points below the peak.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMaxDrawdown"}
@@ -3403,7 +3479,7 @@ __all__.append("PositionMaxDrawdown")
 def PositionMaxDrawup(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The percentage increase of the asset's current market price from the lowest price observed by this indicator. Share purchases and sales do not change the calculation; it does not use position cost basis. Range: >= 0 (percentage).
+    """The percentage increase of the asset's current market price from the lowest price observed by this indicator. Share purchases and sales do not change the calculation; it does not use position cost basis. Range: >= 0, in percent units: 25 means 25% above the lowest price.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMaxDrawup"}
@@ -3415,7 +3491,7 @@ __all__.append("PositionMaxDrawup")
 def PositionMinutesSinceHigh(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """Exchange trading minutes since the current holding's last new high. Closed-market minutes do not count. Added shares preserve the holding's observation path.
+    """Exchange trading minutes since the current holding's last new best price: a high for a long, a low for a short. Closed-market minutes do not count. Added shares preserve the holding's observation path.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionMinutesSinceHigh"}
@@ -3427,7 +3503,7 @@ __all__.append("PositionMinutesSinceHigh")
 def PositionPeakPrice(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """Highest observed price since the current holding's original entry. Added shares preserve the peak path; closing resets it.
+    """Best observed price since the current holding's original entry: the highest for a long, the lowest for a short. Added shares preserve the peak path; closing resets it. It remembers a gain after the price falls back, so a stop that moves up once a gain is reached tests this for the gain and Price for the stop: +5% reached, then exit at +2% on a long is PositionPeakPrice(X) >= Multiply(PositionEntryPrice(X), 1.05) and Price(X) <= Multiply(PositionEntryPrice(X), 1.02).
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionPeakPrice"}
@@ -3439,7 +3515,7 @@ __all__.append("PositionPeakPrice")
 def PositionPercentChange(
     assets: Union[str, Sequence[Any]],
 ) -> Indicator:
-    """How much your position has gained or lost as a percentage since you opened it. Range: Unbounded (percentage).
+    """How much your position is up or down now, as a percentage since you opened it. It does not remember an earlier gain; PositionPeakPrice does. Range: Unbounded, in percent units: 20 means up 20% and -20 means down 20%.
     assets: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionPercentChange"}
@@ -3451,7 +3527,7 @@ __all__.append("PositionPercentChange")
 def PositionValue(
     assets: Union[str, Sequence[Any]],
 ) -> Indicator:
-    """The current dollar value of your position in one or more assets. Range: >= 0.
+    """The current dollar value of your position in one or more assets. A short is negative, and a list containing longs and shorts adds up to their net. To test for no position on either side, require the value to be both >= 0 and <= 0. Range: Any dollar amount: positive for a long, negative for a short, 0 when flat.
     assets: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "PositionValue"}
@@ -3501,9 +3577,9 @@ def PriceMeanAbsoluteDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The mean absolute deviation of an asset's price over a window. Similar to standard deviation but less sensitive to outliers. Range: >= 0.
+    """The mean absolute deviation of an asset's price over a window. Similar to standard deviation but less sensitive to outliers. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceMeanAbsoluteDeviation"}
@@ -3518,9 +3594,9 @@ def PriceRateOfChange(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Measures the percentage change in price between the current price and the price N periods ago. Range: Unbounded (percentage).
+    """The percentage change between the current price and the oldest price inside the window. A stock with less history than the window is measured from its first price, so a recent listing still has a value. Range: Unbounded, in percent units: 5 means up 5% and -5 means down 5%.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceRateOfChange"}
@@ -3535,9 +3611,9 @@ def PriceStandardDeviation(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """The standard deviation of an asset's closing price over a window. Measures price volatility. Range: >= 0.
+    """The standard deviation of an asset's closing price over a window. Measures price volatility. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. To rank or compare assets by volatility, use IndicatorStandardDeviation of a one-period PriceRateOfChange.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "PriceStandardDeviation"}
@@ -3566,9 +3642,9 @@ def RelativeStrengthIndex(
     length: float = 30,
     interval: Literal["Day", "Hour", "Minute", "TradingDay", "TradingMinute"] = "TradingDay",
 ) -> Indicator:
-    """Measures the speed and magnitude of recent price changes. Oscillates between 0 and 100. Range: 0 to 100.
+    """Measures the speed and magnitude of recent price changes. Oscillates between 0 and 100. Range: 0 to 100. An intraday interval samples price every minute, so 14 * 15 TradingMinute is not RSI(14) on a 15-minute chart. Compose the chart version from ChartBar closes, with periods times candle minutes as the length. It smooths like RelativeStrengthIndex, by an exponential average rather than the Wilder average most charting sites use, so values differ a little from theirs: const spy = stockAsset("SPY"); const change = Minus(ChartBar(spy, 15, "close"), ChartBar(spy, 15, "close", 1, 1)); const gain = IndicatorExponentialMovingAverage(Max(change, Value(0)), 14 * 15, "TradingMinute"); const loss = IndicatorExponentialMovingAverage(Max(Minus(Value(0), change), Value(0)), 14 * 15, "TradingMinute"); const rsi = Multiply(Value(100), Divide(gain, Plus(gain, loss)));
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "RelativeStrengthIndex"}
@@ -3587,7 +3663,7 @@ def RelativeVolume(
 ) -> Indicator:
     """Current bar volume divided by the average volume of the trailing N completed bars. 1.0 means the bar is trading exactly its recent pace. Range: >= 0 (ratio around 1.0).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "RelativeVolume"}
@@ -3604,7 +3680,7 @@ def SimpleMovingAverage(
 ) -> Indicator:
     """SMA/EMA window interval Day means elapsed calendar time, including closed exchange dates. TradingDay uses the exchange-session clock for exchange-traded assets and skips closed dates while preserving within-session time. For a conventional N-day stock moving average, author interval TradingDay unless the request explicitly specifies elapsed calendar days. An outer TradingDay lag does not change an inner Day average into an N-session average. Preserve an explicit calendar-day request as Day. Continuous-market daily windows use 24-hour Day intervals. A TradingDay window can still have a forming current reading: choose completed-session references separately when the signal requires confirmed closes. ChartBar periods and offsets already identify completed candles; preserve that clock instead of substituting a time-window average.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 30.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "SimpleMovingAverage"}
@@ -3637,10 +3713,10 @@ def Stochastic(
 ) -> Indicator:
     """Momentum oscillator comparing the close to the high-low range over N bars, with %K smoothing and a %D signal average. Readings above 80 are overbought, below 20 oversold. Range: 0 to 100.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    smooth_k: Moving-average length applied to raw %K
-    smooth_d: Moving-average length applied to smoothed %K
+    smooth_k: Moving-average length applied to raw %K. Default 3.
+    smooth_d: Moving-average length applied to smoothed %K. Default 3.
     line: Which stochastic line to evaluate
     """
     d: Dict[str, Any] = {"type": "Stochastic"}
@@ -3679,7 +3755,7 @@ def SumOrderAmount(
     """The total dollar amount across all matching orders within a window. Range: >= 0.
     side: Matches order events with this side (buy or sell)
     order_status: Matches order events with this status
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     assets: Ticker name (ex. SPY, BTC)
     """
@@ -3702,7 +3778,7 @@ def SumOrderQuantity(
     """The total number of shares across all matching orders within a window. Range: >= 0.
     side: Matches order events with this side (buy or sell)
     order_status: Matches order events with this status
-    length: Length of time
+    length: Length of time. Default 1.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     assets: Ticker name (ex. SPY, BTC)
     """
@@ -3724,9 +3800,9 @@ def Supertrend(
 ) -> Indicator:
     """ATR trailing band that ratchets with the trend and flips sides on a close through it. The direction line reads +1 in an uptrend, -1 in a downtrend. Range: Price scale (value); +1 / -1 (direction).
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 10.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
-    multiplier: How many ATRs from HL2
+    multiplier: How many ATRs from HL2. Default 3.
     line: Band value or trend direction (+1 up, -1 down)
     """
     d: Dict[str, Any] = {"type": "Supertrend"}
@@ -3742,8 +3818,8 @@ def TrailingSum(
     operand: Indicator,
     length: float = 4,
 ) -> Indicator:
-    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; source-backed inputs use their own observation identities. Length counts retained observations rather than every evaluation tick.
-    length: Length of the rolling window
+    """The sum of the last N accepted observations of the inner indicator. Generic inputs append when the value changes; every completed ChartBar candle counts, even one equal to the last; source-backed inputs use their own observation identities. An income statement, cash flow or EPS figure adds the last N fiscal quarters. A company with fewer reports than that, such as a recent listing, sums the reports it has. An income statement or cash flow report for a full year counts as four quarters. A raw XBRL tag cannot be summed. Length counts retained observations rather than every evaluation tick.
+    length: Length of the rolling window. Default 4.
     """
     d: Dict[str, Any] = {"type": "TrailingSum"}
     d["length"] = length
@@ -3755,7 +3831,7 @@ __all__.append("TrailingSum")
 def TrueRange(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The greatest of: current high minus low, |high − previous close|, or |low − previous close|. Measures single-period volatility. Range: >= 0.
+    """The greatest of: current high minus low, |high − previous close|, or |low − previous close|. Measures single-period volatility. Range: >= 0, in the asset's price units, so it is larger for a higher-priced asset. Divide by Price before ranking or comparing assets.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "TrueRange"}
@@ -3767,7 +3843,7 @@ __all__.append("TrueRange")
 def UnderlyingMaxDrawdown(
     asset: Union[str, Dict[str, Any], _Candidate],
 ) -> Indicator:
-    """The current percentage decline of the asset's market price from the highest price observed by this indicator. Tracks the underlying price independently of position state. Range: 0 to 100 (percentage).
+    """The current percentage decline of the asset's market price from the highest price observed by this indicator. Tracks the underlying price independently of position state. Range: 0 to 100, in percent units: 20 means 20% below the highest price.
     asset: Ticker name (ex. SPY, BTC)
     """
     d: Dict[str, Any] = {"type": "UnderlyingMaxDrawdown"}
@@ -3780,7 +3856,7 @@ def Value(
     value: float = 0,
 ) -> Indicator:
     """A fixed numeric value. Useful as one side of a comparison.
-    value: Constant value
+    value: Constant value. Default 0.
     """
     d: Dict[str, Any] = {"type": "Value"}
     d["value"] = value
@@ -3790,15 +3866,18 @@ __all__.append("Value")
 
 def Volume(
     asset: Union[str, Dict[str, Any], _Candidate],
-    metric: Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"] = "volume",
+    metric: Union[Literal["totalRevenue", "grossProfit", "operatingIncome", "ebitda", "epsActual", "epsEstimate", "expectedEpsFromHistory", "epsSurpriseVsHistory", "epsSurpriseVsHistoryPct", "netIncome", "freeCashFlow", "totalAssets", "totalLiab", "shortTermDebt", "longTermDebt", "commonStockSharesOutstanding", "dividendYield", "openingPrice", "highestPrice", "lowestPrice", "closingPrice", "volume", "marketCap", "peRatioTTM", "psRatioTTM", "pbRatioTTM", "enterpriseValue"], str] = "volume",
+    interval: Literal["Day", "Minute"] = "Day",
 ) -> Indicator:
-    """Trading volume for the asset. It is the Fundamental indicator with its metric preset to Volume, on the same pipeline and data sources. Keep the metric at Volume: any other metric returns that fundamental metric instead of volume. Range: >= 0.
+    """Shares traded in a stock or ETF. A coin has no value here: read its volume with RelativeVolume or OnBalanceVolume. Interval Day (the default) counts the shares traded so far today: 0 at the open, growing through the session, the full day's total at the close. A strategy on daily bars reads the latest finished day's total. Interval Minute counts only the latest completed minute, has no value before the first minute closes, and makes the strategy run on minute bars. Keep the metric at Volume. Range: >= 0.
     asset: Ticker name (ex. SPY, BTC)
     metric: The fundamental metric to use
+    interval: Day counts the shares traded so far today. Minute counts only the latest minute.
     """
     d: Dict[str, Any] = {"type": "Volume"}
     _set_asset(d, "targetAsset", asset)
     d["metric"] = _enum(metric, ["totalRevenue","grossProfit","operatingIncome","ebitda","epsActual","epsEstimate","expectedEpsFromHistory","epsSurpriseVsHistory","epsSurpriseVsHistoryPct","netIncome","freeCashFlow","totalAssets","totalLiab","shortTermDebt","longTermDebt","commonStockSharesOutstanding","dividendYield","openingPrice","highestPrice","lowestPrice","closingPrice","volume","marketCap","peRatioTTM","psRatioTTM","pbRatioTTM","enterpriseValue"], "metric")
+    d["interval"] = _enum(interval, ["Day","Minute"], "interval")
     return Indicator(d)
 
 __all__.append("Volume")
@@ -3822,7 +3901,7 @@ def WilliamsR(
 ) -> Indicator:
     """Momentum oscillator placing the close within the high-low range over N bars, on a -100 to 0 scale. Above -20 is overbought, below -80 oversold. Range: -100 to 0.
     asset: Ticker name (ex. SPY, BTC)
-    length: Length of time
+    length: Length of time. Default 14.
     interval: Unit of time. TradingDay counts exchange sessions (20 is 20 sessions); Day is elapsed calendar days
     """
     d: Dict[str, Any] = {"type": "WilliamsR"}
@@ -3868,7 +3947,7 @@ def backtest(
     end_date: Backtest end date (ISO format, e.g. 2024-12-31). Minute allows up to 730 days of minute data from start_date, counting minute-indicator warmup; never split a longer span into yearly Minute jobs.
     baseline_symbol: Deprecated Stock benchmark shorthand for comparisonValue. Use baseline_asset with an explicit Stock or Cryptocurrency type; never provide both fields. When both fields are omitted, the single traded stock/option underlying is inferred, otherwise SPY. For single-name options use that underlying; compare multi-name books against a deliberately chosen benchmark.
     baseline_asset: Typed buy-and-hold benchmark for comparisonValue. Use {type:'Cryptocurrency',symbol:'BTC-USD',name:'BTC-USD'} for BTC or {type:'Stock',symbol:'SPY',name:'SPY'} for a stock/ETF. Symbol text never determines asset type. Omit baseline_symbol when using this field.
-    interval: Time interval: Day or Minute (default Day). Day uses fixed OHLC decision/fill snapshots and overrides the portfolio deployment frequency, openDelayMinutes, closeLeadMinutes and intervalSeconds. Use Minute when the authored intraday schedule matters. Minute is a daytrade tape. 730 days of minute data (selected range plus warmup) is the HARD CAP; 90 days is only the DEFAULT when you name no dates. Name the dates you actually want — certifying a candidate on a full year or two is a normal second backtest, not an escalation.
+    interval: Time interval: Day or Minute (default Day). Day decides near the open and near the close from fixed OHLC snapshots. A portfolio deployed as TradingDay or Constant that evaluates more than once a day always runs as Minute, whatever is passed here. Use Minute when the authored intraday schedule matters. Minute is a daytrade tape. 730 days of minute data (selected range plus warmup) is the HARD CAP; 90 days is only the DEFAULT when you name no dates. Name the dates you actually want — certifying a candidate on a full year or two is a normal second backtest, not an escalation.
     initial_value: Starting portfolio value (default 10000) Range 1..inf.
     generate_events: Generate detailed event data (signals, orders, audits) during backtest. Costs 5x research tokens for minute-level backtests. Events are retained for 3 days. Use query_backtest_events to explore them while retained.
     preview_only: Quote the estimated research-token cost of a fresh run without launching. Small daily stock backtests are free. Larger runs are priced by strategy, assets scanned, and calendar days including warm-up.
